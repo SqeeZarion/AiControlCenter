@@ -79,4 +79,26 @@ describe('RunApiService', () => {
     request.flush({ id: 'run/id' });
     await resume;
   });
+
+  it('loads owner-protected external execution details through the Gateway', async () => {
+    const details = firstValueFrom(api.getExternalExecutions('run/id'));
+    const request = http.expectOne('/api/orchestrator/v1/runs/run%2Fid/external-executions');
+    expect(request.request.method).toBe('GET');
+    request.flush([{ id: 'external-1', status: 'Running' }]);
+
+    await expect(details).resolves.toEqual([{ id: 'external-1', status: 'Running' }]);
+  });
+
+  it('uses an explicit operation id for external runtime cancellation', async () => {
+    const cancellation = firstValueFrom(
+      api.cancel('run/id', '1591e6f4-c014-4f02-b1ae-af2d07c526ab'),
+    );
+    const request = http.expectOne('/api/orchestrator/v1/runs/run%2Fid/cancel');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({
+      operationId: '1591e6f4-c014-4f02-b1ae-af2d07c526ab',
+    });
+    request.flush({ runId: 'run/id', externalExecutionId: 'external-1', status: 'Running' });
+    await cancellation;
+  });
 });

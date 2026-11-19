@@ -5,6 +5,12 @@ import { of, throwError } from 'rxjs';
 import { DirectionApiService } from '../directions/direction-api.service';
 import { ProviderApiService } from '../providers/provider-api.service';
 import { ProviderConnectionDto } from '../providers/provider.models';
+import { RuntimeApiService } from '../runtimes/runtime-api.service';
+import {
+  AgentRuntimeCatalogDto,
+  AgentRuntimeConnectionDto,
+  AgentRuntimeKind,
+} from '../runtimes/runtime.models';
 import { AgentApiService } from './agent-api.service';
 import { AgentFormComponent } from './agent-form.component';
 
@@ -68,6 +74,20 @@ describe('AgentFormComponent AI routing', () => {
           },
         },
         { provide: ProviderApiService, useValue: providerApi },
+        {
+          provide: RuntimeApiService,
+          useValue: {
+            list: vi.fn(() => of([])),
+            catalog: vi.fn(() =>
+              of([
+                runtimeCatalog('NativeOpenAI', 'Healthy', true),
+                runtimeCatalog('Hermes', 'NotConfigured', false),
+                runtimeCatalog('N8n', 'NotConfigured', false),
+                runtimeCatalog('OpenClaw', 'Unsupported', false),
+              ]),
+            ),
+          },
+        },
         { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({}) } } },
       ],
     }).compileComponents();
@@ -134,6 +154,37 @@ describe('AgentFormComponent AI routing', () => {
 
     expect(providerApi['models']).toHaveBeenCalledWith('github');
     expect(fixture.componentInstance.routeModels().map((model) => model.id)).toEqual(['model-1']);
+  });
+
+  it('keeps backend-reported unsupported runtimes unselectable', async () => {
+    const fixture = TestBed.createComponent(AgentFormComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.componentInstance.runtimeCatalog.set([
+      runtimeCatalog('OpenClaw', 'Unsupported', false),
+    ]);
+
+    expect(
+      fixture.componentInstance.runtimeCatalog().find((item) => item.runtimeType === 'OpenClaw')
+        ?.status,
+    ).toBe('Unsupported');
+    expect(fixture.componentInstance.runtimeSelectable('OpenClaw')).toBe(false);
+    expect(fixture.componentInstance.runtimeSelectable('NativeOpenAI')).toBe(true);
+  });
+
+  it('does not allow experimental n8n selection even when its health was successful', async () => {
+    const fixture = TestBed.createComponent(AgentFormComponent);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.loading()).toBe(false));
+    const runtime = runtimeCatalog('N8n', 'Experimental', false);
+    runtime.capabilities.experimental = true;
+    fixture.componentInstance.runtimeCatalog.set([runtime]);
+    fixture.componentInstance.form.controls.executionType.setValue('Ai');
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.runtimeSelectable('N8n')).toBe(false);
+    const option = fixture.nativeElement.querySelector('option[value="N8n"]');
+    expect(option.disabled).toBe(true);
   });
 
   it('offers an eligible Local Copilot CLI preset and auto-selects the only connection', async () => {
@@ -258,7 +309,96 @@ describe('AgentFormComponent AI routing', () => {
     expect(fixture.componentInstance.routeError()).toContain('Вибране підключення недоступне');
     expect(fixture.componentInstance.routeError()).toContain('safe-correlation-id');
   });
+
+  it('persists an owner-scoped delegated runtime without forging provider routes', async () => {
+    const fixture = TestBed.createComponent(AgentFormComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.componentInstance.runtimeConnections.set([runtimeConnection()]);
+    fixture.componentInstance.form.patchValue({
+      directionId: '00000000-0000-0000-0000-000000000001',
+      name: 'Hermes agent',
+      code: 'hermes-agent',
+      executionType: 'Ai',
+      systemPrompt: 'Use the delegated runtime.',
+      runtimeType: 'Hermes',
+      runtimeConnectionId: '00000000-0000-0000-0000-000000000099',
+    });
+
+    await fixture.componentInstance.submit();
+
+    expect(agentApi['create']).toHaveBeenCalledOnce();
+    expect(agentApi['create'].mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        runtimeType: 'Hermes',
+        runtimeConnectionId: '00000000-0000-0000-0000-000000000099',
+        modelRoutesJson: '[]',
+      }),
+    );
+  });
 });
+
+function runtimeConnection(): AgentRuntimeConnectionDto {
+  return {
+    id: '00000000-0000-0000-0000-000000000099',
+    runtimeType: 'Hermes',
+    displayName: 'Hermes fixture',
+    endpoint: 'http://hermes:8642',
+    configurationJson: '{}',
+    secretFingerprint: null,
+    status: 'Healthy',
+    capabilities: {
+      configured: true,
+      verifiedContract: true,
+      supportsStart: true,
+      supportsStatus: true,
+      supportsCancel: true,
+      supportsCallbacks: false,
+      supportsIdempotency: true,
+      contractVersion: 'Hermes Runs API v1',
+      safeReason: '',
+      supportsPolling: true,
+      supportsAsyncResult: true,
+      verificationSource: 'official fixture',
+    },
+    lastHealthCheckAt: '2026-11-12T10:00:00Z',
+    lastSafeErrorCode: null,
+    lastSafeError: null,
+    createdAt: '2026-11-12T10:00:00Z',
+    updatedAt: '2026-11-12T10:00:00Z',
+    version: 1,
+  };
+}
+
+function runtimeCatalog(
+  runtimeType: AgentRuntimeKind,
+  status: AgentRuntimeCatalogDto['status'],
+  verified: boolean,
+): AgentRuntimeCatalogDto {
+  return {
+    runtimeType,
+    displayName: runtimeType === 'NativeOpenAI' ? 'Native Worker' : runtimeType,
+    status,
+    configuredConnections: verified ? 1 : 0,
+    healthyConnections: verified ? 1 : 0,
+    capabilities: {
+      configured: verified,
+      verifiedContract: verified,
+      supportsStart: verified,
+      supportsStatus: verified,
+      supportsCancel: false,
+      supportsCallbacks: false,
+      supportsIdempotency: true,
+      contractVersion: verified ? 'verified' : 'unsupported',
+      safeReason: verified ? '' : 'Not verified for execution.',
+      supportsPolling: verified,
+      supportsAsyncResult: verified,
+      verificationSource: 'backend capability catalog',
+    },
+    lastCheckedAt: null,
+    safeReason: verified ? null : 'Not verified for execution.',
+  };
+}
 
 function makeLocalEligible(component: AgentFormComponent): void {
   component.providerCapabilities.set({

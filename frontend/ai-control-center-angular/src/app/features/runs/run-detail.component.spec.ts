@@ -6,6 +6,7 @@ import { RealtimeService, RunStatusChangedEvent } from '../../core/realtime/real
 import { RunApiService } from './run-api.service';
 import { RunDetailComponent } from './run-detail.component';
 import { AgentRunDto, AiProviderAttemptDto, RunStatus } from './run.models';
+import { RuntimeApiService } from '../runtimes/runtime-api.service';
 
 describe('RunDetailComponent reconciliation', () => {
   let fixture: ComponentFixture<RunDetailComponent>;
@@ -16,7 +17,10 @@ describe('RunDetailComponent reconciliation', () => {
     get: ReturnType<typeof vi.fn>;
     preflight: ReturnType<typeof vi.fn>;
     resume: ReturnType<typeof vi.fn>;
+    cancel: ReturnType<typeof vi.fn>;
+    getExternalExecutions: ReturnType<typeof vi.fn>;
   };
+  let runtimeApi: { catalog: ReturnType<typeof vi.fn> };
 
   beforeEach(async () => {
     latestEvent = signal<RunStatusChangedEvent | null>(null);
@@ -30,12 +34,16 @@ describe('RunDetailComponent reconciliation', () => {
       }),
       preflight: vi.fn(() => of({ available: false, code: 'ProviderUnavailable' })),
       resume: vi.fn(),
+      cancel: vi.fn(),
+      getExternalExecutions: vi.fn(() => of([])),
     };
+    runtimeApi = { catalog: vi.fn(() => of([])) };
     await TestBed.configureTestingModule({
       imports: [RunDetailComponent],
       providers: [
         provideRouter([]),
         { provide: RunApiService, useValue: api },
+        { provide: RuntimeApiService, useValue: runtimeApi },
         {
           provide: RealtimeService,
           useValue: {
@@ -294,6 +302,65 @@ describe('RunDetailComponent reconciliation', () => {
     expect(fixture.componentInstance.resumePending()).toBe(false);
   });
 
+  it('shows cancellation only for a capability-verified active external execution', () => {
+    runtimeApi.catalog.mockReturnValue(
+      of([
+        {
+          runtimeType: 'Hermes',
+          displayName: 'Hermes',
+          status: 'Healthy',
+          configuredConnections: 1,
+          healthyConnections: 1,
+          capabilities: { supportsCancel: true },
+          lastCheckedAt: null,
+          safeReason: null,
+        },
+      ]),
+    );
+    api.getExternalExecutions.mockReturnValue(
+      of([
+        {
+          id: 'execution-1',
+          runId: 'run-1',
+          runStepId: 'step-1',
+          stepSequence: 1,
+          runtimeType: 'Hermes',
+          runtimeConnectionId: 'connection-1',
+          operationId: 'operation-1',
+          correlationId: 'correlation',
+          idempotencyKey: 'idempotency',
+          externalExecutionId: 'external-1',
+          status: 'Running',
+          dispatchState: 'TransportAccepted',
+          result: null,
+          safeErrorCode: null,
+          safeError: null,
+          createdAt: '2026-11-13T10:00:00Z',
+          updatedAt: '2026-11-13T10:00:01Z',
+          submittedAt: '2026-11-13T10:00:01Z',
+          completedAt: null,
+          nextPollAt: '2026-11-13T10:00:03Z',
+          pollAttempts: 1,
+          callbackSequence: 0,
+          deadlineAt: '2026-11-13T10:05:00Z',
+          cancellationRequestedAt: null,
+          cancellationConfirmedAt: null,
+        },
+      ]),
+    );
+    fixture.destroy();
+    fixture = TestBed.createComponent(RunDetailComponent);
+    fixture.detectChanges();
+    resolveRequest(requests.length - 1, {
+      ...run(5),
+      executionType: 'Ai',
+      runtimeType: 'Hermes',
+      runtimeConnectionId: 'connection-1',
+    });
+
+    expect(fixture.nativeElement.textContent).toContain('Скасувати execution');
+  });
+
   function emit(revision: number): void {
     latestEvent.set({
       eventId: `event-${revision}-${requests.length}`,
@@ -329,6 +396,8 @@ function run(revision: number, status: RunStatus = 'Running'): AgentRunDto {
     directionCode: 'direction',
     directionVersion: 1,
     executionType: 'Test',
+    runtimeType: 'NativeOpenAI',
+    runtimeConnectionId: null,
     input: '',
     expectedOutcome: 'Succeed',
     status,

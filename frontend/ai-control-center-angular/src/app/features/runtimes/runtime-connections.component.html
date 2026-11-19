@@ -1,0 +1,161 @@
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">Integrations</p>
+    <h2>Agent runtimes</h2>
+    <p>Owner-scoped підключення Hermes, OpenClaw і n8n. Secrets є write-only.</p>
+  </div>
+</section>
+@if (error()) {
+  <p class="notice error" role="alert">{{ error() }}</p>
+}
+<section>
+  <h3>Capability matrix</h3>
+  <div class="card-grid">
+    @for (runtime of catalog(); track runtime.runtimeType) {
+      <article>
+        <div class="card-heading">
+          <div>
+            <p class="eyebrow">{{ runtime.runtimeType }}</p>
+            <h3>{{ runtime.displayName }}</h3>
+          </div>
+          <span class="badge" [class.active]="runtime.status === 'Healthy'">{{
+            runtime.status
+          }}</span>
+        </div>
+        <p>
+          Configured: {{ runtime.configuredConnections }} · Healthy:
+          {{ runtime.healthyConnections }}
+        </p>
+        <p>
+          Start / polling / async / cancel: {{ runtime.capabilities.supportsStart }} /
+          {{ runtime.capabilities.supportsPolling }} /
+          {{ runtime.capabilities.supportsAsyncResult }} / {{ runtime.capabilities.supportsCancel }}
+        </p>
+        <p>
+          @if (runtime.capabilities.experimental) {
+            <strong>Experimental · виконання заблоковано</strong><br />
+          }
+          Verified: {{ runtime.capabilities.verifiedContract }} ·
+          {{ runtime.capabilities.contractVersion }}
+        </p>
+        @if (runtime.safeReason) {
+          <p class="notice">{{ runtime.safeReason }}</p>
+        }
+      </article>
+    }
+  </div>
+</section>
+@if (canManage()) {
+  <section class="form-card">
+    <h3>{{ editing() ? 'Оновити runtime connection' : 'Додати runtime connection' }}</h3>
+    <form [formGroup]="form" (ngSubmit)="create()">
+      <div class="form-row">
+        <label
+          >Runtime<select formControlName="runtimeType">
+            <option value="Hermes">Hermes</option>
+            <option value="OpenClaw">OpenClaw</option>
+            <option value="N8n">n8n</option>
+          </select></label
+        >
+        <label>Назва<input formControlName="displayName" /></label>
+        <label
+          >Endpoint<input formControlName="endpoint" placeholder="https://runtime.example"
+        /></label>
+      </div>
+      <label
+        >Secret (write-only)<input
+          formControlName="secret"
+          type="password"
+          autocomplete="new-password"
+      /></label>
+      <label
+        >Configuration JSON<textarea formControlName="configurationJson" rows="5"></textarea>
+      </label>
+      <div class="actions">
+        <button class="primary" type="submit" [disabled]="saving()">
+          {{ saving() ? 'Збереження…' : editing() ? 'Зберегти' : 'Додати' }}
+        </button>
+        @if (editing()) {
+          <button type="button" (click)="cancelEdit()">Скасувати</button>
+        }
+      </div>
+    </form>
+  </section>
+}
+@if (loading()) {
+  <p class="state">Завантаження…</p>
+} @else {
+  <div class="card-grid">
+    @for (item of items(); track item.id) {
+      <article>
+        <div class="card-heading">
+          <div>
+            <p class="eyebrow">{{ item.runtimeType }}</p>
+            <h3>{{ item.displayName }}</h3>
+          </div>
+          <span class="badge" [class.active]="item.status === 'Healthy'">{{ item.status }}</span>
+        </div>
+        <dl>
+          <div>
+            <dt>Endpoint</dt>
+            <dd>{{ item.endpoint }}</dd>
+          </div>
+          <div>
+            <dt>Credential</dt>
+            <dd>{{ item.secretFingerprint || 'не задано' }}</dd>
+          </div>
+          <div>
+            <dt>Contract</dt>
+            <dd>{{ item.capabilities.contractVersion }}</dd>
+          </div>
+          <div>
+            <dt>Start / polling / async / cancel</dt>
+            <dd>
+              {{ item.capabilities.supportsStart }} / {{ item.capabilities.supportsPolling }} /
+              {{ item.capabilities.supportsAsyncResult }} / {{ item.capabilities.supportsCancel }}
+            </dd>
+          </div>
+          <div>
+            <dt>Verification</dt>
+            <dd>
+              {{
+                item.capabilities.experimental
+                  ? 'Experimental'
+                  : item.capabilities.verifiedContract
+                    ? 'Verified'
+                    : 'Unverified'
+              }}
+            </dd>
+          </div>
+          <div>
+            <dt>Last health check</dt>
+            <dd>{{ item.lastHealthCheckAt || 'ще не виконувалась' }}</dd>
+          </div>
+          <div>
+            <dt>Safe code</dt>
+            <dd>{{ item.lastSafeErrorCode || 'немає' }}</dd>
+          </div>
+          <div>
+            <dt>Verified source</dt>
+            <dd>{{ item.capabilities.verificationSource || 'не підтверджено' }}</dd>
+          </div>
+        </dl>
+        @if (item.capabilities.safeReason) {
+          <p class="notice">{{ item.capabilities.safeReason }}</p>
+        }
+        @if (item.lastSafeError) {
+          <p class="notice error">{{ item.lastSafeError }}</p>
+        }
+        <div class="actions">
+          <button type="button" (click)="validate(item)">Перевірити</button>
+          @if (canManage() && item.status !== 'Revoked') {
+            <button type="button" (click)="edit(item)">Редагувати</button
+            ><button class="danger" type="button" (click)="revoke(item)">Відкликати</button>
+          }
+        </div>
+      </article>
+    } @empty {
+      <p class="state">Runtime connections ще не налаштовані.</p>
+    }
+  </div>
+}

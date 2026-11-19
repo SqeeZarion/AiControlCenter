@@ -35,6 +35,13 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'runtimes',
+        loadComponent: () =>
+          import('./features/runtimes/runtime-connections.component').then(
+            (module) => module.RuntimeConnectionsComponent,
+          ),
+      },
+      {
         path: 'agents/new',
         loadComponent: () =>
           import('./features/agents/agent-form.component').then(

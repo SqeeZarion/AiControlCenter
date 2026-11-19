@@ -245,6 +245,8 @@ function run(id: string, revision: number, agentName: string): AgentRunDto {
     directionCode: 'direction',
     directionVersion: 1,
     executionType: 'Deterministic',
+    runtimeType: 'NativeOpenAI',
+    runtimeConnectionId: null,
     input: '',
     expectedOutcome: 'Succeed',
     status: 'Succeeded',

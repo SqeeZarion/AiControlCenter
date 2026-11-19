@@ -7,7 +7,18 @@ import { DirectionApiService } from '../directions/direction-api.service';
 import { directionErrorMessage } from '../directions/direction-error';
 import { DirectionDto } from '../directions/direction.models';
 import { AgentApiService } from './agent-api.service';
-import { AgentDefinitionDto, AgentExecutionType, AgentStatus } from './agent.models';
+import {
+  AgentDefinitionDto,
+  AgentExecutionType,
+  AgentRuntimeType,
+  AgentStatus,
+} from './agent.models';
+import { RuntimeApiService } from '../runtimes/runtime-api.service';
+import {
+  AgentRuntimeCatalogDto,
+  AgentRuntimeConnectionDto,
+  AgentRuntimeKind,
+} from '../runtimes/runtime.models';
 import { ProviderApiService } from '../providers/provider-api.service';
 import {
   LocalCopilotCliStatusDto,
@@ -57,12 +68,15 @@ export class AgentFormComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly fb = inject(FormBuilder);
   private readonly providersApi = inject(ProviderApiService);
+  private readonly runtimesApi = inject(RuntimeApiService);
   private agent?: AgentDefinitionDto;
   readonly directions = signal<DirectionDto[]>([]);
   readonly providerConnections = signal<ProviderConnectionDto[]>([]);
   readonly providerCapabilities = signal<ProviderConnectionCapabilitiesDto | null>(null);
   readonly localCliStatus = signal<LocalCopilotCliStatusDto | null>(null);
   readonly routeModels = signal<ProviderModelDto[]>([]);
+  readonly runtimeConnections = signal<AgentRuntimeConnectionDto[]>([]);
+  readonly runtimeCatalog = signal<AgentRuntimeCatalogDto[]>([]);
   readonly loading = signal(true);
   readonly saving = signal(false);
   readonly error = signal('');
@@ -90,6 +104,8 @@ export class AgentFormComponent implements OnInit {
     maxOutputTokens: [2000, [Validators.required, Validators.min(1)]],
     maxEstimatedCostUsd: [1, [Validators.required, Validators.min(0.000001)]],
     maxAttempts: [3, [Validators.required, Validators.min(1), Validators.max(10)]],
+    runtimeType: ['NativeOpenAI' as AgentRuntimeType, Validators.required],
+    runtimeConnectionId: [''],
   });
   readonly routeForm = this.fb.nonNullable.group({
     connectionId: ['', Validators.required],
@@ -113,13 +129,28 @@ export class AgentFormComponent implements OnInit {
     );
   }
 
+  runtimeSelectable(runtimeType: AgentRuntimeKind): boolean {
+    if (runtimeType === 'NativeOpenAI') return true;
+    const runtime = this.runtimeCatalog().find((item) => item.runtimeType === runtimeType);
+    return (
+      runtime?.status !== 'Unsupported' &&
+      runtime?.capabilities.configured === true &&
+      runtime.capabilities.verifiedContract &&
+      runtime.capabilities.supportsStart
+    );
+  }
+
   ngOnInit(): void {
     void this.initialize();
   }
 
   async submit(): Promise<void> {
     this.form.markAllAsTouched();
-    if (this.form.controls.executionType.value === 'Ai' && this.routes().length === 0) {
+    if (
+      this.form.controls.executionType.value === 'Ai' &&
+      this.form.controls.runtimeType.value === 'NativeOpenAI' &&
+      this.routes().length === 0
+    ) {
       this.routeError.set('Додайте щонайменше один доступний маршрут моделі.');
       return;
     }
@@ -129,6 +160,11 @@ export class AgentFormComponent implements OnInit {
     try {
       const value = this.form.getRawValue();
       const ai = value.executionType === 'Ai';
+      const delegatedRuntime = ai && value.runtimeType !== 'NativeOpenAI';
+      if (delegatedRuntime && !value.runtimeConnectionId) {
+        this.error.set('Оберіть активне owner-scoped runtime connection.');
+        return;
+      }
       const content = {
         ...value,
         description: value.description.trim() || null,
@@ -139,6 +175,8 @@ export class AgentFormComponent implements OnInit {
         maxOutputTokens: ai ? value.maxOutputTokens : null,
         maxEstimatedCostUsd: ai ? value.maxEstimatedCostUsd : null,
         maxAttempts: ai ? value.maxAttempts : 1,
+        runtimeType: ai ? value.runtimeType : ('NativeOpenAI' as AgentRuntimeType),
+        runtimeConnectionId: delegatedRuntime ? value.runtimeConnectionId : null,
       };
       if (this.agent)
         await firstValueFrom(
@@ -392,6 +430,12 @@ export class AgentFormComponent implements OnInit {
         firstValueFrom(this.providersApi.list()),
         firstValueFrom(this.providersApi.capabilities()),
       ]);
+      const [runtimeConnections, runtimeCatalog] = await Promise.all([
+        firstValueFrom(this.runtimesApi.list()),
+        firstValueFrom(this.runtimesApi.catalog()),
+      ]);
+      this.runtimeConnections.set(runtimeConnections);
+      this.runtimeCatalog.set(runtimeCatalog);
       this.providerConnections.set(connections);
       this.providerCapabilities.set(capabilities);
       if (capabilities.localCopilotCliEnabled) {
@@ -422,6 +466,8 @@ export class AgentFormComponent implements OnInit {
           maxOutputTokens: this.agent.maxOutputTokens ?? 2000,
           maxEstimatedCostUsd: this.agent.maxEstimatedCostUsd ?? 1,
           maxAttempts: this.agent.maxAttempts ?? 3,
+          runtimeType: this.agent.runtimeType ?? 'NativeOpenAI',
+          runtimeConnectionId: this.agent.runtimeConnectionId ?? '',
         });
       }
     } catch (error) {
