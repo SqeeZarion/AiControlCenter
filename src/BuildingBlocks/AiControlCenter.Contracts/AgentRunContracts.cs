@@ -36,7 +36,9 @@ public sealed record ExecuteAiAgentRunV1(
     decimal AccumulatedEstimatedCostUsd,
     int AttemptOffset,
     string CheckpointJson,
-    string CorrelationId);
+    string CorrelationId,
+    string RuntimeType = "NativeOpenAI",
+    Guid? RuntimeConnectionId = null);
 
 public enum TestRunOutcomeV1
 {

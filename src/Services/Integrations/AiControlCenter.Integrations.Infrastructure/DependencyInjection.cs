@@ -1,6 +1,8 @@
+using System.Net;
 using AiControlCenter.Integrations.Application;
 using AiControlCenter.Integrations.Infrastructure.Persistence;
 using AiControlCenter.Integrations.Infrastructure.Providers;
+using AiControlCenter.Integrations.Infrastructure.Runtimes;
 using AiControlCenter.Integrations.Infrastructure.Security;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -30,12 +32,30 @@ public static class DependencyInjection
             .PersistKeysToFileSystem(new DirectoryInfo(keysPath));
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IProviderConnectionRepository, ProviderConnectionRepository>();
+        services.AddScoped<IAgentRuntimeConnectionRepository, AgentRuntimeConnectionRepository>();
         services.AddScoped<IProviderOAuthStateRepository, ProviderOAuthStateRepository>();
         services.AddScoped<IProviderExecutionReceiptRepository, ProviderExecutionReceiptRepository>();
         services.AddScoped<IProviderBudgetManager, ProviderBudgetManager>();
         services.AddScoped<IIntegrationsUnitOfWork>(provider => provider.GetRequiredService<IntegrationsDbContext>());
         services.AddScoped<IProviderCredentialProtector, ProviderCredentialProtector>();
         services.AddScoped<ProviderConnectionService>();
+        services.AddScoped<AgentRuntimeConnectionService>();
+        var allowedRuntimeHosts = configuration.GetSection("AgentRuntimes:AllowedHosts").Get<string[]>() ?? [];
+        services.AddSingleton(new AgentRuntimeEndpointPolicy(
+            new HashSet<string>(allowedRuntimeHosts, StringComparer.OrdinalIgnoreCase)));
+        services.AddHttpClient("agent-runtime")
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+            {
+                // Redirect targets are not covered by the persisted endpoint allowlist.
+                AllowAutoRedirect = false,
+                // Runtime DNS names are an explicit deployment allowlist; environment proxies must not bypass it.
+                UseProxy = false,
+                // Response limits are enforced after bounded, explicit decompression in the adapter.
+                AutomaticDecompression = DecompressionMethods.None,
+            });
+        services.AddScoped<IAgentRuntimeAdapter, HermesAgentRuntimeAdapter>();
+        services.AddScoped<IAgentRuntimeAdapter, N8nAgentRuntimeAdapter>();
+        services.AddScoped<IAgentRuntimeAdapter, OpenClawAgentRuntimeAdapter>();
         services.AddOptions<ProviderConnectionFeatureOptions>()
             .Bind(configuration.GetSection(ProviderConnectionFeatureOptions.SectionName));
         services.AddScoped<ProviderConnectionFeatureAccess>();

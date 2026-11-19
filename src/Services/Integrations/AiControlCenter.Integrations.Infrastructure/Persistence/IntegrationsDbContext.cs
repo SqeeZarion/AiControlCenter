@@ -11,6 +11,7 @@ public sealed class IntegrationsDbContext(DbContextOptions<IntegrationsDbContext
     public DbSet<ProviderConnection> ProviderConnections => Set<ProviderConnection>();
     public DbSet<ProviderOAuthState> ProviderOAuthStates => Set<ProviderOAuthState>();
     public DbSet<ProviderExecutionReceipt> ProviderExecutionReceipts => Set<ProviderExecutionReceipt>();
+    public DbSet<AgentRuntimeConnection> AgentRuntimeConnections => Set<AgentRuntimeConnection>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

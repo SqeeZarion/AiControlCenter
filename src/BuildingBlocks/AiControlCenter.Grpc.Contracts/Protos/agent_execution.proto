@@ -32,6 +32,8 @@ message RunnableAgentReply {
   int32 max_output_tokens = 15;
   string max_estimated_cost_usd = 16;
   int32 max_attempts = 17;
+  string runtime_type = 18;
+  string runtime_connection_id = 19;
 }
 
 //Цей gRPC-сервіс працює в Orchestrator.
@@ -44,6 +46,35 @@ service RunProgress {
   rpc PauseRun (PauseRunRequest) returns (RunProgressReply);
   //Виконання повністю завершено
   rpc CompleteRun (CompleteRunRequest) returns (RunProgressReply);
+  rpc RegisterExternalExecution (RegisterExternalExecutionRequest) returns (RunProgressReply);
+  rpc ReportExternalExecution (ReportExternalExecutionRequest) returns (RunProgressReply);
+}
+
+message RegisterExternalExecutionRequest {
+  string execution_id = 1;
+  string run_id = 2;
+  string message_id = 3;
+  string owner_user_id = 4;
+  int32 step_sequence = 5;
+  string runtime_type = 6;
+  string runtime_connection_id = 7;
+  string operation_id = 8;
+  string correlation_id = 9;
+  string idempotency_key = 10;
+  string deadline_at = 11;
+}
+
+message ReportExternalExecutionRequest {
+  string execution_id = 1;
+  string run_id = 2;
+  string message_id = 3;
+  string status = 4;
+  string dispatch_state = 5;
+  string external_execution_id = 6;
+  string result = 7;
+  string safe_error_code = 8;
+  string safe_error = 9;
+  string next_poll_at = 10;
 }
 
 message ReportAiAttemptRequest {
@@ -100,6 +131,64 @@ service AiProviderExecution {
   rpc Execute (ExecuteAiProviderRequest) returns (ExecuteAiProviderReply);
   rpc ResolveRoutes (ResolveAiProviderRoutesRequest) returns (ResolveAiProviderRoutesReply);
   rpc InspectResumeSafety (InspectResumeSafetyRequest) returns (InspectResumeSafetyReply);
+}
+
+service AgentRuntimeExecution {
+  rpc ValidateConnection (ValidateAgentRuntimeConnectionRequest) returns (ValidateAgentRuntimeConnectionReply);
+  rpc Start (StartAgentRuntimeRequest) returns (AgentRuntimeExecutionReply);
+  rpc GetStatus (GetAgentRuntimeStatusRequest) returns (AgentRuntimeExecutionReply);
+  rpc Cancel (CancelAgentRuntimeRequest) returns (AgentRuntimeExecutionReply);
+}
+
+message ValidateAgentRuntimeConnectionRequest {
+  string owner_user_id = 1;
+  string runtime_connection_id = 2;
+  string runtime_type = 3;
+}
+
+message ValidateAgentRuntimeConnectionReply {
+  bool available = 1;
+  string code = 2;
+  bool supports_cancel = 3;
+}
+
+message StartAgentRuntimeRequest {
+  string owner_user_id = 1;
+  string runtime_connection_id = 2;
+  string runtime_type = 3;
+  string run_id = 4;
+  int32 step_sequence = 5;
+  string operation_id = 6;
+  string correlation_id = 7;
+  string idempotency_key = 8;
+  string input = 9;
+  string system_prompt = 10;
+  string deadline_at = 11;
+}
+
+message GetAgentRuntimeStatusRequest {
+  string owner_user_id = 1;
+  string runtime_connection_id = 2;
+  string runtime_type = 3;
+  string external_execution_id = 4;
+}
+
+message CancelAgentRuntimeRequest {
+  string owner_user_id = 1;
+  string runtime_connection_id = 2;
+  string runtime_type = 3;
+  string external_execution_id = 4;
+  string idempotency_key = 5;
+}
+
+message AgentRuntimeExecutionReply {
+  string state = 1;
+  string dispatch_evidence = 2;
+  string external_execution_id = 3;
+  string output = 4;
+  string safe_error_code = 5;
+  string safe_error = 6;
+  string next_poll_at = 7;
 }
 
 message InspectResumeSafetyRequest {
@@ -198,6 +287,14 @@ message RunProgressReply {
   bool already_applied = 2;
   int64 revision = 3;
   string status = 4;
+  string external_execution_status = 5;
+  string external_dispatch_state = 6;
+  string external_execution_id = 7;
+  string external_next_poll_at = 8;
+  string external_deadline_at = 9;
+  string external_result = 10;
+  string external_safe_error_code = 11;
+  string external_safe_error = 12;
 }
 
 //Статуси кроку
@@ -220,4 +317,6 @@ enum RunCompletionStatus {
   RUN_COMPLETION_STATUS_SUCCEEDED = 1;
   //запуск невдалий
   RUN_COMPLETION_STATUS_FAILED = 2;
+  //запуск скасовано після підтвердження runtime
+  RUN_COMPLETION_STATUS_CANCELLED = 3;
 }
