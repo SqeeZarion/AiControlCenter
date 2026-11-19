@@ -11,6 +11,9 @@ using Microsoft.AspNetCore.HttpOverrides;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults();
+// Hosting's request-start/finish messages include the SignalR access_token query.
+// Retain request observability through path-only application logs instead.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 builder.Services.AddApiFoundation();
 builder.Services.AddPlatformAuthentication(builder.Configuration);
 //перевіряє користувача
@@ -63,6 +66,7 @@ var app = builder.Build();
 
 app.UseForwardedHeaders();
 app.UseApiFoundation();
+app.UseMiddleware<SafeGatewayRequestLoggingMiddleware>();
 app.UseAuthentication();
 app.UseAuthorization();
 

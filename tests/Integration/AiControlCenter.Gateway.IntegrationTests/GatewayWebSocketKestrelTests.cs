@@ -13,11 +13,25 @@ using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace AiControlCenter.Gateway.IntegrationTests;
 
 public sealed class GatewayWebSocketKestrelTests
 {
+    [Fact]
+    public async Task ProductionRequestLoggingNeverIncludesQueryCredentialsEvenWithVerboseHostingConfigured()
+    {
+        var logs = new SafeLogCapture();
+        await using var factory = CreateKestrelFactory(logs: logs);
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/gateway/service-info?access_token=synthetic-sensitive-query");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.DoesNotContain(logs.Messages, message => message.Contains("synthetic-sensitive-query", StringComparison.Ordinal));
+        Assert.Contains(logs.Messages, message => message.Contains("HTTP GET /api/gateway/service-info", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task RealWebSocketAcceptsQueryAccessTokenAndInvokesPing()
     {
@@ -213,17 +227,33 @@ public sealed class GatewayWebSocketKestrelTests
         }
     }
 
-    private static WebApplicationFactory<GatewayMarker> CreateKestrelFactory(int port = 0)
+    private static WebApplicationFactory<GatewayMarker> CreateKestrelFactory(int port = 0, ILoggerProvider? logs = null)
     {
         port = port == 0 ? ReserveAvailablePort() : port;
         var factory = new WebApplicationFactory<GatewayMarker>()
             .WithWebHostBuilder(builder => builder
                 .UseEnvironment("Production")
+                .UseSetting("Logging:LogLevel:Microsoft.AspNetCore.Hosting.Diagnostics", "Information")
+                .ConfigureLogging(logging => { if (logs is not null) logging.AddProvider(logs); })
                 .UseSetting("Authentication:PublicKeyPath", TestJwtTokenFactory.PublicKeyPath)
                 .ConfigureServices(services => services.AddMassTransitTestHarness(configurator =>
                     configurator.AddConsumer<RunStatusChangedConsumer>())));
         factory.UseKestrel(port);
         return factory;
+    }
+
+    private sealed class SafeLogCapture : ILoggerProvider
+    {
+        public ConcurrentQueue<string> Messages { get; } = new();
+        public ILogger CreateLogger(string categoryName) => new CaptureLogger(Messages);
+        public void Dispose() { }
+        private sealed class CaptureLogger(ConcurrentQueue<string> messages) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
+                Exception? exception, Func<TState, Exception?, string> formatter) => messages.Enqueue(formatter(state, exception));
+        }
     }
 
     private static int ReserveAvailablePort()
