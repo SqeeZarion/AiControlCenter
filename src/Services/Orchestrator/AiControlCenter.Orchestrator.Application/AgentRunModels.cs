@@ -54,6 +54,24 @@ public sealed record ResumeAgentRunCommand(
     Guid RequestUserId,
     bool CanManageAll,
     Guid OperationId);
+public sealed record CancelExternalAgentRunCommand(
+    Guid RunId,
+    Guid RequestUserId,
+    bool CanManageAll,
+    Guid OperationId);
+public sealed record ExternalRuntimeCancellationResult(
+    ExternalExecutionStatus Status,
+    string? SafeErrorCode,
+    string? SafeError);
+public sealed record ExternalExecutionCancellationDto(
+    Guid RunId,
+    Guid ExternalExecutionId,
+    ExternalExecutionStatus Status,
+    bool AlreadyRequested,
+    DateTimeOffset CancellationRequestedAt,
+    DateTimeOffset? CancellationConfirmedAt,
+    string? SafeErrorCode,
+    string? SafeError);
 public sealed record PreflightAgentRunQuery(Guid RunId, Guid RequestUserId, bool CanManageAll);
 public sealed record AgentRunPreflightDto(bool Available, string Code);
 public sealed record AgentRunResumeSafetyDto(bool Allowed, string Code);
@@ -88,6 +106,8 @@ public sealed record AgentRunDto(
     string DirectionCode,
     long DirectionVersion,
     string ExecutionType,
+    string RuntimeType,
+    Guid? RuntimeConnectionId,
     string Input,
     TestRunOutcome ExpectedOutcome,
     AgentRunStatus Status,

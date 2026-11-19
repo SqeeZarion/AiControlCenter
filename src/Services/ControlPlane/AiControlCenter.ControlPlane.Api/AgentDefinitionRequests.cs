@@ -19,12 +19,15 @@ public sealed record CreateAgentDefinitionRequest(
     int? MaxInputTokens = null,
     int? MaxOutputTokens = null,
     decimal? MaxEstimatedCostUsd = null,
-    int MaxAttempts = 1)
+    int MaxAttempts = 1,
+    AgentRuntimeType RuntimeType = AgentRuntimeType.NativeOpenAI,
+    Guid? RuntimeConnectionId = null)
 {
     //Метод перетворює зовнішню HTTP-модель на внутрішню команду
     public CreateAgentDefinitionCommand ToCommand() => new(
         DirectionId!.Value, Name!, Code!, Description, Status!.Value, ExecutionType!.Value,
-        SystemPrompt, ModelRoutesJson, ToolPolicyJson, MaxInputTokens, MaxOutputTokens, MaxEstimatedCostUsd, MaxAttempts);
+        SystemPrompt, ModelRoutesJson, ToolPolicyJson, MaxInputTokens, MaxOutputTokens,
+        MaxEstimatedCostUsd, MaxAttempts, RuntimeType, RuntimeConnectionId);
 }
 
 //модель, але для редагування агента
@@ -42,11 +45,14 @@ public sealed record UpdateAgentDefinitionRequest(
     int? MaxInputTokens = null,
     int? MaxOutputTokens = null,
     decimal? MaxEstimatedCostUsd = null,
-    int MaxAttempts = 1)
+    int MaxAttempts = 1,
+    AgentRuntimeType RuntimeType = AgentRuntimeType.NativeOpenAI,
+    Guid? RuntimeConnectionId = null)
 {
     public UpdateAgentDefinitionCommand ToCommand() => new(
         DirectionId!.Value, Name!, Code!, Description, Status!.Value, ExecutionType!.Value, Version!.Value,
-        SystemPrompt, ModelRoutesJson, ToolPolicyJson, MaxInputTokens, MaxOutputTokens, MaxEstimatedCostUsd, MaxAttempts);
+        SystemPrompt, ModelRoutesJson, ToolPolicyJson, MaxInputTokens, MaxOutputTokens,
+        MaxEstimatedCostUsd, MaxAttempts, RuntimeType, RuntimeConnectionId);
 }
 
 public sealed class CreateAgentDefinitionRequestValidator : AbstractValidator<CreateAgentDefinitionRequest>

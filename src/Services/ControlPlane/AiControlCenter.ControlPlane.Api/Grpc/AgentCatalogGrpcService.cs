@@ -37,6 +37,8 @@ public sealed class AgentCatalogGrpcService(AgentDefinitionApplicationService ag
                 MaxOutputTokens = agent.MaxOutputTokens ?? 0,
                 MaxEstimatedCostUsd = agent.MaxEstimatedCostUsd?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
                 MaxAttempts = agent.MaxAttempts,
+                RuntimeType = agent.RuntimeType.ToString(),
+                RuntimeConnectionId = agent.RuntimeConnectionId?.ToString() ?? string.Empty,
             };
         }
         catch (AgentNotRunnableException)

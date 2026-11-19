@@ -14,6 +14,7 @@ namespace AiControlCenter.Worker.Service.Messaging;
 
 public sealed class AiAgentRunConsumer(RunProgress.RunProgressClient progress,
     AiProviderExecution.AiProviderExecutionClient providers,
+    AgentRuntimeExecution.AgentRuntimeExecutionClient runtimes,
     IOptions<WorkerExecutionOptions> orchestratorOptions,
     IOptions<IntegrationsExecutionOptions> integrationsOptions,
     TimeProvider timeProvider) : IConsumer<ExecuteAiAgentRunV1>
@@ -32,6 +33,11 @@ public sealed class AiAgentRunConsumer(RunProgress.RunProgressClient progress,
         if (begin.Status is "Succeeded" or "Failed" or "Cancelled"
             or "PausedProviderUnavailable" or "PausedInsufficientFunds") return;
         await ReportStep(job, RunStepProgressStatus.Running, "AI provider execution started.", context.CancellationToken);
+        if (!string.Equals(job.RuntimeType, "NativeOpenAI", StringComparison.Ordinal))
+        {
+            await ExecuteDelegatedRuntimeAsync(job, context.CancellationToken);
+            return;
+        }
         var routes = JsonSerializer.Deserialize<ModelRoute[]>(job.ModelRoutesJson, ModelRouteSerializerOptions)
             ?.Where(x => x.Enabled).OrderBy(x => x.Priority).ToArray() ?? [];
         var configuredPlans = routes.SelectMany(route => Enumerable.Repeat(route, Math.Clamp(route.MaxAttempts, 1, 3)))
@@ -268,6 +274,239 @@ public sealed class AiAgentRunConsumer(RunProgress.RunProgressClient progress,
             Reason = "No configured model route is currently available."
         },
             OrchestratorHeaders(), OrchestratorDeadline(), context.CancellationToken);
+    }
+
+    private async Task ExecuteDelegatedRuntimeAsync(ExecuteAiAgentRunV1 job, CancellationToken token)
+    {
+        if (job.RuntimeConnectionId is null || job.RuntimeConnectionId == Guid.Empty)
+        {
+            await ReportStep(job, RunStepProgressStatus.Failed,
+                "Delegated runtime connection is missing.", token);
+            await Fail(job, "Delegated runtime connection is missing.", token);
+            return;
+        }
+        var operationId = $"runtime:{job.RunId:N}:1";
+        var idempotencyKey = $"{job.RunId:N}:runtime:1";
+        var executionId = CreateDeterministicExecutionId(job.RunId, operationId);
+        var deadline = timeProvider.GetUtcNow().AddSeconds(integrationsOptions.Value.DeadlineSeconds);
+        var registration = await progress.RegisterExternalExecutionAsync(new RegisterExternalExecutionRequest
+        {
+            ExecutionId = executionId.ToString(),
+            RunId = job.RunId.ToString(),
+            MessageId = job.MessageId.ToString(),
+            OwnerUserId = job.OwnerUserId.ToString(),
+            StepSequence = 1,
+            RuntimeType = job.RuntimeType,
+            RuntimeConnectionId = job.RuntimeConnectionId.Value.ToString(),
+            OperationId = operationId,
+            CorrelationId = job.CorrelationId,
+            IdempotencyKey = idempotencyKey,
+            DeadlineAt = deadline.ToString("O"),
+        }, OrchestratorHeaders(), OrchestratorDeadline(), token);
+
+        AgentRuntimeExecutionReply reply;
+        if (registration.AlreadyApplied)
+        {
+            if (DateTimeOffset.TryParse(registration.ExternalDeadlineAt, out var persistedDeadline))
+                deadline = persistedDeadline;
+            if (registration.ExternalExecutionStatus is "Submitted" or "Running"
+                && !string.IsNullOrWhiteSpace(registration.ExternalExecutionId))
+            {
+                reply = new AgentRuntimeExecutionReply
+                {
+                    State = registration.ExternalExecutionStatus,
+                    DispatchEvidence = registration.ExternalDispatchState,
+                    ExternalExecutionId = registration.ExternalExecutionId,
+                    NextPollAt = registration.ExternalNextPollAt,
+                };
+            }
+            else if (registration.ExternalExecutionStatus is "Succeeded" or "Failed" or "Cancelled"
+                or "TimedOut" or "Ambiguous")
+            {
+                reply = new AgentRuntimeExecutionReply
+                {
+                    State = registration.ExternalExecutionStatus,
+                    DispatchEvidence = registration.ExternalDispatchState,
+                    ExternalExecutionId = registration.ExternalExecutionId,
+                    Output = registration.ExternalResult,
+                    SafeErrorCode = registration.ExternalSafeErrorCode,
+                    SafeError = registration.ExternalSafeError,
+                };
+            }
+            else
+            {
+                const string recoveryBlocked =
+                    "Existing external dispatch cannot be proven safe to repeat. Automatic redispatch is blocked.";
+                await ReportStep(job, RunStepProgressStatus.Failed, recoveryBlocked, token);
+                await Fail(job, recoveryBlocked, token);
+                return;
+            }
+        }
+        else
+        {
+            await ReportExternalAsync(job, executionId, "Dispatching", "DispatchStarted", null, null, null, null, null, token);
+
+            try
+            {
+                reply = await runtimes.StartAsync(new StartAgentRuntimeRequest
+                {
+                    OwnerUserId = job.OwnerUserId.ToString(),
+                    RuntimeConnectionId = job.RuntimeConnectionId.Value.ToString(),
+                    RuntimeType = job.RuntimeType,
+                    RunId = job.RunId.ToString(),
+                    StepSequence = 1,
+                    OperationId = operationId,
+                    CorrelationId = job.CorrelationId,
+                    IdempotencyKey = idempotencyKey,
+                    Input = job.Input,
+                    SystemPrompt = job.SystemPrompt,
+                    DeadlineAt = deadline.ToString("O"),
+                }, IntegrationsHeaders(), deadline.UtcDateTime, token);
+            }
+            catch (RpcException exception) when (exception.StatusCode is StatusCode.FailedPrecondition
+                or StatusCode.InvalidArgument or StatusCode.NotFound)
+            {
+                await ReportExternalAsync(job, executionId, "Failed", "NotStarted", null, null,
+                    "runtime_preflight_failed", "Runtime preflight rejected the execution.", null, token);
+                await ReportStep(job, RunStepProgressStatus.Failed, "Runtime preflight rejected the execution.", token);
+                await Fail(job, "Runtime preflight rejected the execution.", token);
+                return;
+            }
+            catch (RpcException)
+            {
+                await ReportExternalAsync(job, executionId, "Ambiguous", "OutcomeUnknown", null, null,
+                    "runtime_dispatch_outcome_unknown", "Runtime dispatch outcome is unknown.", null, token);
+                await ReportStep(job, RunStepProgressStatus.Failed, "Runtime dispatch outcome is unknown.", token);
+                await Fail(job, "Runtime dispatch outcome is unknown. Retry and fallback are blocked.", token);
+                return;
+            }
+        }
+
+        var externalExecutionId = EmptyToNull(reply.ExternalExecutionId);
+        if (reply.State is "Submitted" or "Running" && externalExecutionId is null)
+        {
+            const string missingExecutionId =
+                "Runtime accepted the execution without a stable execution identifier.";
+            await ReportExternalAsync(job, executionId, "Ambiguous", "OutcomeUnknown", null, null,
+                "runtime_execution_id_missing", missingExecutionId, null, token);
+            await ReportStep(job, RunStepProgressStatus.Failed, missingExecutionId, token);
+            await Fail(job, $"{missingExecutionId} Retry and fallback are blocked.", token);
+            return;
+        }
+        await ReportExternalAsync(job, executionId, reply.State, reply.DispatchEvidence,
+            externalExecutionId, EmptyToNull(reply.Output), EmptyToNull(reply.SafeErrorCode),
+            EmptyToNull(reply.SafeError), ParseTimestamp(reply.NextPollAt), token);
+        var pollAttempt = 0;
+        while (reply.State is "Submitted" or "Running" && timeProvider.GetUtcNow() < deadline)
+        {
+            var now = timeProvider.GetUtcNow();
+            var delay = ComputePollingDelay(job.RunId, pollAttempt++, now,
+                ParseTimestamp(reply.NextPollAt), deadline);
+            if (delay > TimeSpan.Zero) await Task.Delay(delay, token);
+            try
+            {
+                reply = await runtimes.GetStatusAsync(new GetAgentRuntimeStatusRequest
+                {
+                    OwnerUserId = job.OwnerUserId.ToString(),
+                    RuntimeConnectionId = job.RuntimeConnectionId.Value.ToString(),
+                    RuntimeType = job.RuntimeType,
+                    ExternalExecutionId = externalExecutionId!,
+                }, IntegrationsHeaders(), deadline.UtcDateTime, token);
+            }
+            catch (RpcException) when (!token.IsCancellationRequested && timeProvider.GetUtcNow() < deadline)
+            {
+                reply = new AgentRuntimeExecutionReply
+                {
+                    State = "Running",
+                    DispatchEvidence = "TransportAccepted",
+                    SafeErrorCode = "runtime_status_temporarily_unavailable",
+                    SafeError = "External runtime status is temporarily unavailable.",
+                    NextPollAt = timeProvider.GetUtcNow().AddSeconds(5).ToString("O"),
+                };
+            }
+            await ReportExternalAsync(job, executionId, reply.State, reply.DispatchEvidence,
+                externalExecutionId, EmptyToNull(reply.Output), EmptyToNull(reply.SafeErrorCode),
+                EmptyToNull(reply.SafeError), ParseTimestamp(reply.NextPollAt), token);
+        }
+        if (reply.State is "Submitted" or "Running")
+        {
+            await ReportExternalAsync(job, executionId, "Ambiguous", "OutcomeUnknown",
+                externalExecutionId, null, "runtime_deadline_outcome_unknown",
+                "External runtime did not report a terminal outcome before the deadline.", null, token);
+            reply = new AgentRuntimeExecutionReply
+            {
+                State = "Ambiguous",
+                SafeError = "External runtime outcome is unknown after the deadline.",
+            };
+        }
+        if (reply.State == "Succeeded")
+        {
+            await ReportStep(job, RunStepProgressStatus.Succeeded, "External runtime execution completed.", token);
+            await Complete(job, RunCompletionStatus.Succeeded, reply.Output, null, token);
+            return;
+        }
+        if (reply.State == "Cancelled")
+        {
+            const string cancelled = "External runtime execution was cancelled.";
+            await ReportStep(job, RunStepProgressStatus.Failed, cancelled, token);
+            await Complete(job, RunCompletionStatus.Cancelled, null, cancelled, token);
+            return;
+        }
+        var reason = string.IsNullOrWhiteSpace(reply.SafeError)
+            ? "External runtime execution failed." : reply.SafeError;
+        await ReportStep(job, RunStepProgressStatus.Failed, reason, token);
+        await Fail(job, reason, token);
+    }
+
+    private async Task ReportExternalAsync(ExecuteAiAgentRunV1 job, Guid executionId, string status,
+        string dispatchState, string? externalId, string? result, string? code, string? error,
+        DateTimeOffset? nextPollAt, CancellationToken token) => _ = await progress.ReportExternalExecutionAsync(
+        new ReportExternalExecutionRequest
+        {
+            ExecutionId = executionId.ToString(),
+            RunId = job.RunId.ToString(),
+            MessageId = job.MessageId.ToString(),
+            Status = status,
+            DispatchState = dispatchState,
+            ExternalExecutionId = externalId ?? string.Empty,
+            Result = result ?? string.Empty,
+            SafeErrorCode = code ?? string.Empty,
+            SafeError = error ?? string.Empty,
+            NextPollAt = nextPollAt?.ToString("O") ?? string.Empty,
+        }, OrchestratorHeaders(), OrchestratorDeadline(), token);
+
+    private static DateTimeOffset? ParseTimestamp(string value) =>
+        DateTimeOffset.TryParse(value, out var parsed) ? parsed : null;
+    private static string? EmptyToNull(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    private static TimeSpan ComputePollingDelay(Guid runId, int attempt, DateTimeOffset now,
+        DateTimeOffset? providerNextPollAt, DateTimeOffset deadline)
+    {
+        var boundedAttempt = Math.Clamp(attempt, 0, 3);
+        var backoffMilliseconds = 500 * (1 << boundedAttempt);
+        Span<byte> attemptBytes = stackalloc byte[20];
+        runId.TryWriteBytes(attemptBytes);
+        BitConverter.TryWriteBytes(attemptBytes[16..], attempt);
+        var hash = SHA256.HashData(attemptBytes);
+        var jitterMilliseconds = BitConverter.ToUInt16(hash, 0) % 501;
+        var delay = TimeSpan.FromMilliseconds(backoffMilliseconds + jitterMilliseconds);
+        if (providerNextPollAt is not null && providerNextPollAt.Value > now)
+            delay = delay < providerNextPollAt.Value - now ? providerNextPollAt.Value - now : delay;
+        var remaining = deadline - now;
+        if (remaining <= TimeSpan.Zero) return TimeSpan.Zero;
+        return delay < remaining
+            ? (delay > TimeSpan.FromSeconds(5) ? TimeSpan.FromSeconds(5) : delay)
+            : remaining;
+    }
+
+    private static Guid CreateDeterministicExecutionId(Guid runId, string operationId)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{runId:N}:{operationId}"));
+        Span<byte> value = stackalloc byte[16];
+        hash.AsSpan(0, 16).CopyTo(value);
+        value[6] = (byte)((value[6] & 0x0F) | 0x50);
+        value[8] = (byte)((value[8] & 0x3F) | 0x80);
+        return new Guid(value);
     }
 
     private async Task ReportStep(ExecuteAiAgentRunV1 job, RunStepProgressStatus status, string log, CancellationToken token) =>

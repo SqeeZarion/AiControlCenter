@@ -33,7 +33,10 @@ public sealed class AgentCatalogClient(
                 reply.MaxOutputTokens == 0 ? null : reply.MaxOutputTokens,
                 decimal.TryParse(reply.MaxEstimatedCostUsd, System.Globalization.NumberStyles.Number,
                     System.Globalization.CultureInfo.InvariantCulture, out var maxCost) ? maxCost : null,
-                reply.MaxAttempts);
+                reply.MaxAttempts,
+                string.IsNullOrWhiteSpace(reply.RuntimeType) ? "NativeOpenAI" : reply.RuntimeType,
+                Guid.TryParse(reply.RuntimeConnectionId, out var runtimeConnectionId)
+                    ? runtimeConnectionId : null);
         }
         catch (RpcException exception) when (exception.StatusCode == StatusCode.FailedPrecondition)
         {

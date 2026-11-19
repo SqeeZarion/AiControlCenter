@@ -249,6 +249,42 @@ public sealed class OrchestratorMigrationTests : IAsyncLifetime
             """));
     }
 
+    [Fact]
+    public async Task PopulatedExternalExecutionMigrationPreservesHistoryAndRestrictsRunDeletion()
+    {
+        await using var db = CreateDbContext();
+        var migrator = db.Database.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261113154236_AddExternalExecutionCancellationMarkers");
+        var now = DateTimeOffset.UtcNow;
+        var messageId = Guid.NewGuid();
+        var runtimeConnectionId = Guid.NewGuid();
+        var run = AgentRun.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "retention-test",
+            new AgentSnapshot("Agent", "agent", null, 1, "Ai", Guid.NewGuid(), "Direction",
+                "direction", 1, "System", "[]", "[]", 100, 100, 0, 1,
+                "Hermes", runtimeConnectionId), "input", TestRunOutcome.Succeed, now);
+        run.Begin(messageId, now.AddSeconds(1));
+        run.ReportStep(messageId, 1, "AI execution", RunStepStatus.Running, null,
+            now.AddSeconds(2));
+        db.AgentRuns.Add(run);
+        await db.SaveChangesAsync();
+        var execution = ExternalExecution.Create(Guid.NewGuid(), run.Id, run.OwnerUserId,
+            run.Steps.Single().Id, 1, "Hermes", runtimeConnectionId, "operation",
+            "retention-test", "retention-key", now.AddMinutes(5), now.AddSeconds(3));
+        db.ExternalExecutions.Add(execution);
+        await db.SaveChangesAsync();
+        Assert.Equal(1, await ScalarAsync<int>(
+            $"SELECT count(*)::int FROM orchestrator.external_executions WHERE id='{execution.Id}'"));
+
+        await db.Database.MigrateAsync();
+
+        var exception = await Assert.ThrowsAsync<PostgresException>(() =>
+            ExecuteAsync($"DELETE FROM orchestrator.agent_runs WHERE id='{run.Id}'"));
+
+        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, exception.SqlState);
+        Assert.Equal(1, await ScalarAsync<int>(
+            $"SELECT count(*)::int FROM orchestrator.external_executions WHERE id='{execution.Id}'"));
+    }
+
     private OrchestratorDbContext CreateDbContext() => new(
         new DbContextOptionsBuilder<OrchestratorDbContext>()
             .UseNpgsql(

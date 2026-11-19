@@ -33,6 +33,8 @@ public interface IAgentModelRouteValidator
         Guid ownerUserId,
         string logicalRoutesJson,
         CancellationToken cancellationToken);
+    Task ValidateRuntimeAsync(Guid ownerUserId, AgentRuntimeType runtimeType,
+        Guid runtimeConnectionId, CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 public sealed record RunnableAgentSnapshot(
@@ -52,7 +54,9 @@ public sealed record RunnableAgentSnapshot(
     int? MaxInputTokens,
     int? MaxOutputTokens,
     decimal? MaxEstimatedCostUsd,
-    int MaxAttempts);
+    int MaxAttempts,
+    AgentRuntimeType RuntimeType = AgentRuntimeType.NativeOpenAI,
+    Guid? RuntimeConnectionId = null);
 
 public enum RunnableAgentLookupStatus
 {

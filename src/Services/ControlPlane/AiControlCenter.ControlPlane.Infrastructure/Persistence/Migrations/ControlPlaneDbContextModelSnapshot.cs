@@ -85,6 +85,18 @@ namespace AiControlCenter.ControlPlane.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(100)")
                         .HasColumnName("name");
 
+                    b.Property<Guid?>("RuntimeConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("runtime_connection_id");
+
+                    b.Property<string>("RuntimeType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("NativeOpenAI")
+                        .HasColumnName("runtime_type");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(16)

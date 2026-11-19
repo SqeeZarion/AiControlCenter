@@ -16,7 +16,8 @@ public sealed class AgentRunTransport(IPublishEndpoint publishEndpoint) : IRunTr
             run.SystemPrompt!, run.ModelRoutesJson!, run.ToolPolicyJson ?? "[]",
             run.MaxInputTokens!.Value, run.MaxOutputTokens!.Value, run.MaxEstimatedCostUsd!.Value,
             run.MaxAttempts, run.Attempts.Sum(attempt => attempt.EstimatedCostUsd ?? 0),
-            run.AttemptOffset, run.CheckpointJson ?? string.Empty, run.CorrelationId),
+            run.AttemptOffset, run.CheckpointJson ?? string.Empty, run.CorrelationId,
+            run.RuntimeType, run.RuntimeConnectionId),
             context => context.MessageId = messageId, cancellationToken)
         : publishEndpoint.Publish(new ExecuteTestAgentRunV1(
             messageId, run.Id, run.AgentId, run.AgentName, run.AgentCode, run.AgentVersion,

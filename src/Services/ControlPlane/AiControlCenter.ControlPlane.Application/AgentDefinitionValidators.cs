@@ -113,39 +113,47 @@ internal static class AgentDefinitionValidationRules
     {
         var values = command switch
         {
-            CreateAgentDefinitionCommand x => (x.ExecutionType, x.SystemPrompt, x.ModelRoutesJson, x.MaxInputTokens, x.MaxOutputTokens, x.MaxEstimatedCostUsd, x.MaxAttempts),
-            UpdateAgentDefinitionCommand x => (x.ExecutionType, x.SystemPrompt, x.ModelRoutesJson, x.MaxInputTokens, x.MaxOutputTokens, x.MaxEstimatedCostUsd, x.MaxAttempts),
+            CreateAgentDefinitionCommand x => (x.ExecutionType, x.RuntimeType, x.RuntimeConnectionId, x.SystemPrompt, x.ModelRoutesJson, x.MaxInputTokens, x.MaxOutputTokens, x.MaxEstimatedCostUsd, x.MaxAttempts),
+            UpdateAgentDefinitionCommand x => (x.ExecutionType, x.RuntimeType, x.RuntimeConnectionId, x.SystemPrompt, x.ModelRoutesJson, x.MaxInputTokens, x.MaxOutputTokens, x.MaxEstimatedCostUsd, x.MaxAttempts),
             _ => default,
         };
         if (values.ExecutionType == AgentExecutionType.Test) return true;
-        if (string.IsNullOrWhiteSpace(values.SystemPrompt) || string.IsNullOrWhiteSpace(values.ModelRoutesJson)
-            || values.ModelRoutesJson.Length > 65_536
+        if (string.IsNullOrWhiteSpace(values.SystemPrompt)
             || values.MaxInputTokens is <= 0 || values.MaxOutputTokens is <= 0
             || values.MaxEstimatedCostUsd is <= 0 || values.MaxAttempts is < 1 or > 10) return false;
         try
         {
-            using var json = System.Text.Json.JsonDocument.Parse(values.ModelRoutesJson);
-            var routes = json.RootElement;
-            if (routes.ValueKind != System.Text.Json.JsonValueKind.Array || routes.GetArrayLength() == 0) return false;
-            if (routes.GetArrayLength() > 10) return false;
-            var entries = routes.EnumerateArray().ToArray();
-            var priorities = entries.Select(x => x.GetProperty("priority").GetInt32()).ToArray();
-            var providers = new HashSet<string>(
-                ["GitHubCopilot", "LocalCopilotCli", "OpenAi", "XAi", "DeterministicTest"],
-                StringComparer.Ordinal);
-            var fallbackReasons = new HashSet<string>(
-                ["QuotaExceeded", "RateLimited", "TemporarilyUnavailable", "ModelUnavailable", "InsufficientFunds"],
-                StringComparer.Ordinal);
-            var routesValid = priorities.Distinct().Count() == priorities.Length && priorities.All(x => x > 0)
-                && entries.All(x => IsValidRoute(x, providers, fallbackReasons, values.MaxEstimatedCostUsd!.Value));
-            var routeKeys = entries.Select(entry => $"{entry.GetProperty("provider").GetString()}:{(entry.TryGetProperty("connectionName", out var connectionName) ? connectionName.GetString() : string.Empty)}:{entry.GetProperty("modelId").GetString()}")
-                .ToArray();
-            routesValid = routesValid
-                && routeKeys.Distinct(StringComparer.Ordinal).Count() == routeKeys.Length
-                && entries.Any(entry => !entry.TryGetProperty("enabled", out var enabled) || enabled.GetBoolean())
-                && entries.Sum(entry => entry.TryGetProperty("maxAttempts", out var attempts)
-                    ? attempts.GetInt32() : 1) <= values.MaxAttempts;
-            if (!routesValid) return false;
+            if (values.RuntimeType == AgentRuntimeType.NativeOpenAI)
+            {
+                if (string.IsNullOrWhiteSpace(values.ModelRoutesJson) || values.ModelRoutesJson.Length > 65_536)
+                    return false;
+                using var json = System.Text.Json.JsonDocument.Parse(values.ModelRoutesJson);
+                var routes = json.RootElement;
+                if (routes.ValueKind != System.Text.Json.JsonValueKind.Array || routes.GetArrayLength() == 0) return false;
+                if (routes.GetArrayLength() > 10) return false;
+                var entries = routes.EnumerateArray().ToArray();
+                var priorities = entries.Select(x => x.GetProperty("priority").GetInt32()).ToArray();
+                var providers = new HashSet<string>(
+                    ["GitHubCopilot", "LocalCopilotCli", "OpenAi", "XAi", "DeterministicTest"],
+                    StringComparer.Ordinal);
+                var fallbackReasons = new HashSet<string>(
+                    ["QuotaExceeded", "RateLimited", "TemporarilyUnavailable", "ModelUnavailable", "InsufficientFunds"],
+                    StringComparer.Ordinal);
+                var routesValid = priorities.Distinct().Count() == priorities.Length && priorities.All(x => x > 0)
+                    && entries.All(x => IsValidRoute(x, providers, fallbackReasons, values.MaxEstimatedCostUsd!.Value));
+                var routeKeys = entries.Select(entry => $"{entry.GetProperty("provider").GetString()}:{(entry.TryGetProperty("connectionName", out var connectionName) ? connectionName.GetString() : string.Empty)}:{entry.GetProperty("modelId").GetString()}")
+                    .ToArray();
+                routesValid = routesValid
+                    && routeKeys.Distinct(StringComparer.Ordinal).Count() == routeKeys.Length
+                    && entries.Any(entry => !entry.TryGetProperty("enabled", out var enabled) || enabled.GetBoolean())
+                    && entries.Sum(entry => entry.TryGetProperty("maxAttempts", out var attempts)
+                        ? attempts.GetInt32() : 1) <= values.MaxAttempts;
+                if (!routesValid) return false;
+            }
+            else if (values.RuntimeConnectionId is null || values.RuntimeConnectionId == Guid.Empty)
+            {
+                return false;
+            }
             var toolsJson = command switch
             {
                 CreateAgentDefinitionCommand x => x.ToolPolicyJson,

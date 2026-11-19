@@ -89,7 +89,9 @@ internal sealed class AgentDefinitionRepository(ControlPlaneDbContext dbContext)
                 candidate.Agent.MaxInputTokens,
                 candidate.Agent.MaxOutputTokens,
                 candidate.Agent.MaxEstimatedCostUsd,
-                candidate.Agent.MaxAttempts));
+                candidate.Agent.MaxAttempts,
+                candidate.Agent.RuntimeType,
+                candidate.Agent.RuntimeConnectionId));
     }
 
     public void Add(AgentDefinition agent) => dbContext.AgentDefinitions.Add(agent);

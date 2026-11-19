@@ -26,6 +26,10 @@ builder.Services.AddGrpcClient<AiProviderExecution.AiProviderExecutionClient>(op
 {
     options.Address = new Uri(builder.Configuration["IntegrationsGrpc:Address"] ?? "http://integrations-api:8081");
 });
+builder.Services.AddGrpcClient<AgentRuntimeExecution.AgentRuntimeExecutionClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["IntegrationsGrpc:Address"] ?? "http://integrations-api:8081");
+});
 
 var app = builder.Build();
 

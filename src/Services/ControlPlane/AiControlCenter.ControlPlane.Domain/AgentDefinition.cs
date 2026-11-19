@@ -17,6 +17,14 @@ public enum AgentExecutionType
     Ai = 1,
 }
 
+public enum AgentRuntimeType
+{
+    NativeOpenAI = 0,
+    Hermes = 1,
+    OpenClaw = 2,
+    N8n = 3,
+}
+
 //обмеження заповнення полів
 public sealed class AgentDefinition
 {
@@ -45,7 +53,9 @@ public sealed class AgentDefinition
         int? maxInputTokens = null,
         int? maxOutputTokens = null,
         decimal? maxEstimatedCostUsd = null,
-        int maxAttempts = 1)
+        int maxAttempts = 1,
+        AgentRuntimeType runtimeType = AgentRuntimeType.NativeOpenAI,
+        Guid? runtimeConnectionId = null)
     {
         Id = RequireId(id, nameof(id));
         DirectionId = RequireId(directionId, nameof(directionId));
@@ -54,6 +64,8 @@ public sealed class AgentDefinition
         Description = NormalizeDescription(description);
         Status = ValidateStatus(status);
         ExecutionType = ValidateExecutionType(executionType);
+        RuntimeType = ValidateRuntime(executionType, runtimeType, runtimeConnectionId);
+        RuntimeConnectionId = NormalizeRuntimeConnection(executionType, runtimeType, runtimeConnectionId);
         ApplyAiConfiguration(executionType, systemPrompt, modelRoutesJson, toolPolicyJson,
             maxInputTokens, maxOutputTokens, maxEstimatedCostUsd, maxAttempts);
         CreatedAt = now.ToUniversalTime();
@@ -68,6 +80,8 @@ public sealed class AgentDefinition
     public AgentDefinitionStatus Status { get; private set; }
     //Спосіб виконання
     public AgentExecutionType ExecutionType { get; private set; }
+    public AgentRuntimeType RuntimeType { get; private set; } = AgentRuntimeType.NativeOpenAI;
+    public Guid? RuntimeConnectionId { get; private set; }
     public string? SystemPrompt { get; private set; }
     public string? ModelRoutesJson { get; private set; }
     public string? ToolPolicyJson { get; private set; }
@@ -97,9 +111,12 @@ public sealed class AgentDefinition
         int? maxInputTokens = null,
         int? maxOutputTokens = null,
         decimal? maxEstimatedCostUsd = null,
-        int maxAttempts = 1) =>
+        int maxAttempts = 1,
+        AgentRuntimeType runtimeType = AgentRuntimeType.NativeOpenAI,
+        Guid? runtimeConnectionId = null) =>
         new(id, directionId, name, code, description, status, executionType, now, systemPrompt,
-            modelRoutesJson, toolPolicyJson, maxInputTokens, maxOutputTokens, maxEstimatedCostUsd, maxAttempts);
+            modelRoutesJson, toolPolicyJson, maxInputTokens, maxOutputTokens, maxEstimatedCostUsd, maxAttempts,
+            runtimeType, runtimeConnectionId);
 
     //оновлення агента
     public void Update(
@@ -116,7 +133,9 @@ public sealed class AgentDefinition
         int? maxInputTokens = null,
         int? maxOutputTokens = null,
         decimal? maxEstimatedCostUsd = null,
-        int maxAttempts = 1)
+        int maxAttempts = 1,
+        AgentRuntimeType runtimeType = AgentRuntimeType.NativeOpenAI,
+        Guid? runtimeConnectionId = null)
     {
         EnsureNotArchived();
         var validatedDirectionId = RequireId(directionId, nameof(directionId));
@@ -132,6 +151,8 @@ public sealed class AgentDefinition
         Description = normalizedDescription;
         Status = validatedStatus;
         ExecutionType = validatedExecutionType;
+        RuntimeType = ValidateRuntime(validatedExecutionType, runtimeType, runtimeConnectionId);
+        RuntimeConnectionId = NormalizeRuntimeConnection(validatedExecutionType, runtimeType, runtimeConnectionId);
         ApplyAiConfiguration(validatedExecutionType, systemPrompt, modelRoutesJson, toolPolicyJson,
             maxInputTokens, maxOutputTokens, maxEstimatedCostUsd, maxAttempts);
         Touch(now);
@@ -250,6 +271,28 @@ public sealed class AgentDefinition
     private static AgentExecutionType ValidateExecutionType(AgentExecutionType value) =>
         Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(value));
 
+    private static AgentRuntimeType ValidateRuntime(
+        AgentExecutionType executionType,
+        AgentRuntimeType runtimeType,
+        Guid? runtimeConnectionId)
+    {
+        if (!Enum.IsDefined(runtimeType)) throw new ArgumentOutOfRangeException(nameof(runtimeType));
+        if (executionType == AgentExecutionType.Test && runtimeType != AgentRuntimeType.NativeOpenAI)
+            throw new ArgumentException("Test agents use the native deterministic worker runtime.");
+        if (executionType == AgentExecutionType.Ai && runtimeType != AgentRuntimeType.NativeOpenAI
+            && (runtimeConnectionId is null || runtimeConnectionId == Guid.Empty))
+            throw new ArgumentException("A delegated runtime connection is required.", nameof(runtimeConnectionId));
+        return runtimeType;
+    }
+
+    private static Guid? NormalizeRuntimeConnection(
+        AgentExecutionType executionType,
+        AgentRuntimeType runtimeType,
+        Guid? runtimeConnectionId) =>
+        executionType == AgentExecutionType.Ai && runtimeType != AgentRuntimeType.NativeOpenAI
+            ? runtimeConnectionId
+            : null;
+
     private void ApplyAiConfiguration(AgentExecutionType type, string? prompt, string? routes,
         string? tools, int? maxInput, int? maxOutput, decimal? maxCost, int maxAttempts)
     {
@@ -260,10 +303,13 @@ public sealed class AgentDefinition
         }
         prompt = prompt?.Trim(); routes = routes?.Trim(); tools = tools?.Trim();
         if (string.IsNullOrWhiteSpace(prompt) || prompt.Length > SystemPromptMaxLength) throw new ArgumentException("AI system prompt is required.");
-        if (string.IsNullOrWhiteSpace(routes) || routes.Length > ConfigurationJsonMaxLength) throw new ArgumentException("AI model routes are required.");
+        if (RuntimeType == AgentRuntimeType.NativeOpenAI
+            && (string.IsNullOrWhiteSpace(routes) || routes.Length > ConfigurationJsonMaxLength))
+            throw new ArgumentException("AI model routes are required for the native runtime.");
         if (tools?.Length > ConfigurationJsonMaxLength) throw new ArgumentException("Tool policy is too large.");
         if (maxInput is <= 0 || maxOutput is <= 0 || maxCost is <= 0 || maxAttempts is < 1 or > 10) throw new ArgumentException("AI budget is invalid.");
-        SystemPrompt = prompt; ModelRoutesJson = routes; ToolPolicyJson = tools ?? "[]";
+        SystemPrompt = prompt; ModelRoutesJson = RuntimeType == AgentRuntimeType.NativeOpenAI ? routes : "[]";
+        ToolPolicyJson = tools ?? "[]";
         MaxInputTokens = maxInput; MaxOutputTokens = maxOutput; MaxEstimatedCostUsd = maxCost; MaxAttempts = maxAttempts;
     }
 

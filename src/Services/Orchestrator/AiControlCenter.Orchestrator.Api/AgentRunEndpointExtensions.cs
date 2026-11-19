@@ -33,6 +33,10 @@ public static class AgentRunEndpointExtensions
             Guid id, HttpContext context, AgentRunApplicationService service, CancellationToken cancellationToken) =>
             Results.Ok(await service.GetAsync(new GetAgentRunQuery(
                 id, GetUserId(context.User), context.User.IsInRole("Admin")), cancellationToken)));
+        runs.MapGet("/{id:guid}/external-executions", async (
+            Guid id, HttpContext context, ExternalExecutionApplicationService service,
+            CancellationToken cancellationToken) => Results.Ok(await service.ListAsync(
+                id, GetUserId(context.User), context.User.IsInRole("Admin"), cancellationToken)));
         runs.MapPost("/{id:guid}/resume", async (Guid id, ResumeAgentRunRequest request, HttpContext context,
             AgentRunApplicationService service, CancellationToken cancellationToken) =>
             Results.Accepted(value: await service.ResumeAsync(new ResumeAgentRunCommand(id,
@@ -43,6 +47,12 @@ public static class AgentRunEndpointExtensions
             AgentRunApplicationService service, CancellationToken cancellationToken) =>
             Results.Ok(await service.PreflightAsync(new PreflightAgentRunQuery(id,
                 GetUserId(context.User), context.User.IsInRole("Admin")), cancellationToken)));
+        runs.MapPost("/{id:guid}/cancel", async (Guid id, CancelAgentRunRequest request,
+            HttpContext context, ExternalExecutionApplicationService service,
+            CancellationToken cancellationToken) => Results.Accepted(value: await service.CancelAsync(
+                new CancelExternalAgentRunCommand(id, GetUserId(context.User),
+                    context.User.IsInRole("Admin"), request.OperationId!.Value), cancellationToken)))
+            .AddEndpointFilter<ValidationFilter<CancelAgentRunRequest>>();
 
         endpoints.MapGet("/v1/operations/runs", async (
             int? recentLimit,

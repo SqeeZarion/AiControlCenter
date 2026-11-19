@@ -33,7 +33,8 @@ public sealed class AgentRunApplicationService(
             _ => throw new AgentRunConflictException(
                 "The persisted agent execution type is not supported."),
         };
-        if (string.Equals(snapshot.ExecutionType, "Ai", StringComparison.Ordinal))
+        if (string.Equals(snapshot.ExecutionType, "Ai", StringComparison.Ordinal)
+            && string.Equals(snapshot.RuntimeType, "NativeOpenAI", StringComparison.Ordinal))
         {
             var logicalRoutes = snapshot.ModelRoutesJson
                 ?? throw new AgentRunConflictException("AI agent routes are missing.");
@@ -276,7 +277,8 @@ public sealed class AgentRunApplicationService(
         run.Id, run.AgentId, run.OwnerUserId, run.CorrelationId,
         run.AgentName, run.AgentCode, run.AgentVersion,
         run.DirectionId, run.DirectionName, run.DirectionCode, run.DirectionVersion,
-        run.ExecutionType, run.Input, run.ExpectedOutcome, run.Status, run.Revision,
+        run.ExecutionType, run.RuntimeType, run.RuntimeConnectionId,
+        run.Input, run.ExpectedOutcome, run.Status, run.Revision,
         run.CreatedAt, run.StartedAt, run.CompletedAt, run.Result, run.Error,
         run.Steps.OrderBy(step => step.Sequence).Select(step => new RunStepDto(
             step.Id, step.Sequence, step.Name, step.Status, step.Log,

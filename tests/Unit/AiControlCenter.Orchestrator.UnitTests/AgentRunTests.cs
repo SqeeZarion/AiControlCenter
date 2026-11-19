@@ -152,6 +152,23 @@ public sealed class AgentRunTests
     }
 
     [Fact]
+    public void ConfirmedCancellationTerminatesRunAndActiveStep()
+    {
+        var run = Create();
+        run.Begin(MessageId, Now.AddSeconds(1));
+        run.ReportStep(MessageId, 1, "External execution", RunStepStatus.Running,
+            null, Now.AddSeconds(2));
+
+        var result = run.Complete(MessageId, AgentRunStatus.Cancelled, null,
+            "External runtime execution was cancelled.", Now.AddSeconds(3));
+
+        Assert.Equal(RunTransitionResult.Applied, result);
+        Assert.Equal(AgentRunStatus.Cancelled, run.Status);
+        Assert.Equal(RunStepStatus.Failed, Assert.Single(run.Steps).Status);
+        Assert.Equal(Now.AddSeconds(3), run.CompletedAt);
+    }
+
+    [Fact]
     public void PredispatchAttemptPersistsSafeDiagnosticsWithoutClaimingAnActualModel()
     {
         var run = Create();

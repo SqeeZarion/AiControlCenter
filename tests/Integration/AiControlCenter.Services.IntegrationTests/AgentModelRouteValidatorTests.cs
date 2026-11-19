@@ -76,7 +76,10 @@ public sealed class AgentModelRouteValidatorTests
                 ["WorkerGrpc:ApiKey"] = InternalKey,
             })
             .Build();
-        return new(new AiProviderExecution.AiProviderExecutionClient(invoker), configuration);
+        return new(
+            new AiProviderExecution.AiProviderExecutionClient(invoker),
+            new AgentRuntimeExecution.AgentRuntimeExecutionClient(invoker),
+            configuration);
     }
 
     private sealed class RouteValidationCallInvoker(

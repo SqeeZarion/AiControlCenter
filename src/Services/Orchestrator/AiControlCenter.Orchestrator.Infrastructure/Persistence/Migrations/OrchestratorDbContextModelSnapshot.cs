@@ -166,6 +166,18 @@ namespace AiControlCenter.Orchestrator.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("revision");
 
+                    b.Property<Guid?>("RuntimeConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("runtime_connection_id");
+
+                    b.Property<string>("RuntimeType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("NativeOpenAI")
+                        .HasColumnName("runtime_type");
+
                     b.Property<DateTimeOffset?>("StartedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("started_at");
@@ -406,6 +418,161 @@ namespace AiControlCenter.Orchestrator.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("AiControlCenter.Orchestrator.Domain.ExternalExecution", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AgentRunId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("agent_run_id");
+
+                    b.Property<int>("CallbackSequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("callback_sequence");
+
+                    b.Property<DateTimeOffset?>("CancellationConfirmedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cancellation_confirmed_at");
+
+                    b.Property<DateTimeOffset?>("CancellationRequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cancellation_requested_at");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
+                    b.Property<string>("CorrelationId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("correlation_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset>("DeadlineAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deadline_at");
+
+                    b.Property<string>("DispatchState")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("dispatch_state");
+
+                    b.Property<string>("ExternalExecutionId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("external_execution_id");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)")
+                        .HasColumnName("idempotency_key");
+
+                    b.Property<string>("LastCallbackHash")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("last_callback_hash");
+
+                    b.Property<DateTimeOffset?>("NextPollAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_poll_at");
+
+                    b.Property<string>("OperationId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("operation_id");
+
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<int>("PollAttempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("poll_attempts");
+
+                    b.Property<string>("Result")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)")
+                        .HasColumnName("result");
+
+                    b.Property<Guid>("RunStepId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("run_step_id");
+
+                    b.Property<Guid?>("RuntimeConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("runtime_connection_id");
+
+                    b.Property<string>("RuntimeType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("runtime_type");
+
+                    b.Property<string>("SafeError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("safe_error");
+
+                    b.Property<string>("SafeErrorCode")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("safe_error_code");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("status");
+
+                    b.Property<int>("StepSequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("step_sequence");
+
+                    b.Property<DateTimeOffset?>("SubmittedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("submitted_at");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RunStepId");
+
+                    b.HasIndex("AgentRunId", "StepSequence")
+                        .IsUnique();
+
+                    b.HasIndex("OwnerUserId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("external_executions", "orchestrator", t =>
+                        {
+                            t.HasCheckConstraint("ck_external_executions_cancellation", "cancellation_confirmed_at IS NULL OR (cancellation_requested_at IS NOT NULL AND cancellation_confirmed_at >= cancellation_requested_at)");
+
+                            t.HasCheckConstraint("ck_external_executions_deadline", "deadline_at > created_at");
+
+                            t.HasCheckConstraint("ck_external_executions_poll", "poll_attempts >= 0 AND callback_sequence >= 0");
+
+                            t.HasCheckConstraint("ck_external_executions_step", "step_sequence > 0");
+                        });
+                });
+
             modelBuilder.Entity("AiControlCenter.Orchestrator.Domain.RunStep", b =>
                 {
                     b.Property<Guid>("Id")
@@ -643,6 +810,21 @@ namespace AiControlCenter.Orchestrator.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_ai_provider_attempts_agent_runs_run_id");
+                });
+
+            modelBuilder.Entity("AiControlCenter.Orchestrator.Domain.ExternalExecution", b =>
+                {
+                    b.HasOne("AiControlCenter.Orchestrator.Domain.AgentRun", null)
+                        .WithMany()
+                        .HasForeignKey("AgentRunId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AiControlCenter.Orchestrator.Domain.RunStep", null)
+                        .WithMany()
+                        .HasForeignKey("RunStepId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AiControlCenter.Orchestrator.Domain.RunStep", b =>
