@@ -75,6 +75,10 @@ docker compose down
 
 Перед запуском скопіюйте `.env.example` у `.env` і заповніть локальні значення. Не додавайте `.env`, refresh/access tokens або приватні RSA-ключі до Git.
 
+### Статус Agent Runtime Adapters
+
+Stage 5.1 реалізовано частково. Native Worker залишається production-like шляхом виконання. Офіційний n8n-контейнер і versioned deterministic webhook перевірені локально з короткоживучим JWT, однак два конкурентні requests з одним key створили два upstream executions. n8n та Hermes залишаються `Experimental`, `Verified=false`; server-side execution resolution та вибір у формі агента заблоковані. OpenClaw залишається `Unsupported`. Hermes/OpenClaw health PoC не прирівнюється до execution proof. Точна матриця можливостей, PoC evidence та відомі gaps наведені в [Agent Runtime Adapters](docs/architecture/agent-runtime-adapters.md).
+
 ## Навігація за компонентами
 
 - [Building Blocks](src/BuildingBlocks/README.md): [Contracts](src/BuildingBlocks/AiControlCenter.Contracts/README.md), [gRPC Contracts](src/BuildingBlocks/AiControlCenter.Grpc.Contracts/README.md), [Observability](src/BuildingBlocks/AiControlCenter.Observability/README.md), [Security](src/BuildingBlocks/AiControlCenter.Security/README.md).
@@ -106,5 +110,6 @@ docker compose down
 - [Agents, Runs і Worker](docs/architecture/agents-runs-worker.md)
 - [Operations Center і live observability](docs/architecture/operations-center.md)
 - [AI-провайдери, model routing, budgets і tools](docs/architecture/ai-providers.md)
+- [Agent Runtime Adapters і ExternalExecution](docs/architecture/agent-runtime-adapters.md)
 - [ADR: AgentRun delivery та ownership](docs/architecture/adr/0007-agent-run-delivery-and-ownership.md)
 - [ADR: AI provider boundaries, fallback та secrets](docs/architecture/adr/0008-ai-provider-boundaries.md)

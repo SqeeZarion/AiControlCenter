@@ -642,6 +642,8 @@ Live-екран використовує тільки фактичні health/st
 
 ### Етап 5.1. Адаптери n8n, OpenClaw і Hermes
 
+Статус: частково реалізовано та перевірено. Official n8n 2.47.5 пройшов повний authenticated deterministic E2E: Run `6e9636d4-25f2-4757-b842-400637466fff`, ExternalExecution `65d8ccf2-a739-965d-b578-6ac75e37e6f0`, upstream ID `10`, terminal Step/Run і persisted result підтверджені. Конкурентні однакові keys створили два upstream executions (`8`, `9`): n8n лишається `Experimental`, `Verified=false`, звичайний execution resolution заблоковано. Upstream pre-execution idempotency, Hermes execution та OpenClaw execution залишаються blockers/verification gaps.
+
 - створити спільний інтерфейс `IAgentRuntimeAdapter`;
 - створити типи runtime `NativeOpenAI`, `Hermes`, `OpenClaw` і `N8n`;
 - реалізувати окремий proof of concept для кожної системи;
@@ -652,7 +654,7 @@ Live-екран використовує тільки фактичні health/st
 - не передавати зовнішнім runtime зайві секрети або прямий доступ до бази;
 - додати health status кожної інтеграції в адмін-панель.
 
-Результат: агент у панелі може виконуватися нативним Worker або делегуватися n8n, OpenClaw чи Hermes через однаковий контракт.
+Поточний результат: агент у панелі може виконуватися Native Worker або делегуватися через однаковий persisted contract. Official n8n 2.47.5 запущено в ізольованій Compose network; versioned `aicontrolcenter.n8n-webhook.v1` workflow повертає фактичний `$execution.id`, synchronous terminal result і перевіряє короткоживучий HS256 JWT. Hermes v0.23.1 успішно пройшов live health/capability probe, але official runtime вимагає налаштований LLM provider, тому без окремого дозволу execution не запускався й `Verified` не виставляється. OpenClaw 2026.11.3 має офіційний versioned WebSocket Gateway protocol, однак production adapter та дозволений no-model execution не підтверджені, тому він лишається `Unsupported`. Callback capability вимкнена: обрані поверхні повертають результат через polling або synchronous response, а підписаний callback contract не підтверджено.
 
 ### Етап 5.2. Autonomous Agent Loop
 
@@ -931,12 +933,12 @@ Frontend не звертається напряму до RabbitMQ management API
 
 #### Модель стану підключення
 
-| Стан | Значення |
-| --- | --- |
-| `Connected` | Остання перевірка успішна й не старіша за визначений freshness interval |
-| `Degraded` | Сервіс відповідає, але залежність або частина функцій має проблему |
-| `Disconnected` | Підтверджена мережева помилка, timeout або кілька невдалих перевірок |
-| `Unknown` | Ще немає достатньо даних або стан застарів після паузи вкладки |
+| Стан           | Значення                                                                |
+| -------------- | ----------------------------------------------------------------------- |
+| `Connected`    | Остання перевірка успішна й не старіша за визначений freshness interval |
+| `Degraded`     | Сервіс відповідає, але залежність або частина функцій має проблему      |
+| `Disconnected` | Підтверджена мережева помилка, timeout або кілька невдалих перевірок    |
+| `Unknown`      | Ще немає достатньо даних або стан застарів після паузи вкладки          |
 
 Кожна картка показує `lastCheckedAt` і `lastSuccessfulAt`. Після перевищення freshness interval старий зелений стан повинен змінитися на `Unknown` або `Disconnected` відповідно до результатів перевірок.
 
