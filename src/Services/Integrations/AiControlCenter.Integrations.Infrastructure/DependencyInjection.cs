@@ -54,7 +54,9 @@ public static class DependencyInjection
                 AutomaticDecompression = DecompressionMethods.None,
             });
         services.AddScoped<IAgentRuntimeAdapter, HermesAgentRuntimeAdapter>();
-        services.AddScoped<IAgentRuntimeAdapter, N8nAgentRuntimeAdapter>();
+        services.AddScoped<N8nAgentRuntimeAdapter>();
+        services.AddScoped<IN8nDispatchAdmission, PostgresN8nDispatchAdmission>();
+        services.AddScoped<IAgentRuntimeAdapter, DurableN8nAgentRuntimeAdapter>();
         services.AddScoped<IAgentRuntimeAdapter, OpenClawAgentRuntimeAdapter>();
         services.AddOptions<ProviderConnectionFeatureOptions>()
             .Bind(configuration.GetSection(ProviderConnectionFeatureOptions.SectionName));

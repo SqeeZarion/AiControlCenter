@@ -642,7 +642,7 @@ Live-екран використовує тільки фактичні health/st
 
 ### Етап 5.1. Адаптери n8n, OpenClaw і Hermes
 
-Статус: частково реалізовано та перевірено. Official n8n 2.47.5 пройшов повний authenticated deterministic E2E: Run `6e9636d4-25f2-4757-b842-400637466fff`, ExternalExecution `65d8ccf2-a739-965d-b578-6ac75e37e6f0`, upstream ID `10`, terminal Step/Run і persisted result підтверджені. Конкурентні однакові keys створили два upstream executions (`8`, `9`): n8n лишається `Experimental`, `Verified=false`, звичайний execution resolution заблоковано. Upstream pre-execution idempotency, Hermes execution та OpenClaw execution залишаються blockers/verification gaps.
+Статус: частково реалізовано та перевірено. Official n8n 2.47.5 пройшов повний authenticated deterministic E2E: Run `6e9636d4-25f2-4757-b842-400637466fff`, ExternalExecution `65d8ccf2-a739-965d-b578-6ac75e37e6f0`, upstream ID `10`, terminal Step/Run і persisted result підтверджені. Історично конкурентні однакові keys створили два upstream executions (`8`, `9`). 20 листопада додано PostgreSQL durable admission до n8n HTTP dispatch: atomic owner/connection/key claim, content-hash conflict, persisted result replay та fail-closed ambiguity; ізольований тест звіряє один фактичний n8n execution. Це не exactly-once і не нова standard-stack acceptance: n8n лишається `Experimental`, `Verified=false`, звичайний execution resolution заблоковано. Standard-stack verification нового admission, Hermes execution та OpenClaw execution залишаються verification gaps.
 
 - створити спільний інтерфейс `IAgentRuntimeAdapter`;
 - створити типи runtime `NativeOpenAI`, `Hermes`, `OpenClaw` і `N8n`;

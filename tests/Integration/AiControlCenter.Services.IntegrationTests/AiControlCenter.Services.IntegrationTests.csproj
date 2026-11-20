@@ -25,6 +25,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\Fixtures\AiControlCenter.N8nDispatchProbe\AiControlCenter.N8nDispatchProbe.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\..\src\BuildingBlocks\AiControlCenter.Grpc.Contracts\AiControlCenter.Grpc.Contracts.csproj" />
     <ProjectReference Include="..\..\..\src\Services\Identity\AiControlCenter.Identity.Api\AiControlCenter.Identity.Api.csproj" />
     <ProjectReference Include="..\..\..\src\Services\Identity\AiControlCenter.Identity.Infrastructure\AiControlCenter.Identity.Infrastructure.csproj" />

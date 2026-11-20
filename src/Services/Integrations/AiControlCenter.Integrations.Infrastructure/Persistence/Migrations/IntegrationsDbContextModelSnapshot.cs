@@ -118,6 +118,59 @@ namespace AiControlCenter.Integrations.Infrastructure.Persistence.Migrations
                     b.ToTable("agent_runtime_connections", "integrations");
                 });
 
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.N8nDispatchAdmission", b =>
+                {
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<Guid>("RuntimeConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("runtime_connection_id");
+
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)")
+                        .HasColumnName("idempotency_key");
+
+                    b.Property<Guid>("ClaimToken")
+                        .HasColumnType("uuid")
+                        .HasColumnName("claim_token");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("request_hash");
+
+                    b.Property<string>("ResultJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("result_json");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("status");
+
+                    b.HasKey("OwnerUserId", "RuntimeConnectionId", "IdempotencyKey");
+
+                    b.HasIndex("RuntimeConnectionId");
+
+                    b.ToTable("n8n_dispatch_admissions", "integrations", t =>
+                        {
+                            t.HasCheckConstraint("ck_n8n_admission_status", "status IN ('OutcomeUnknown', 'Completed', 'Ambiguous')");
+                        });
+                });
+
             modelBuilder.Entity("AiControlCenter.Integrations.Domain.ProviderConnection", b =>
                 {
                     b.Property<Guid>("Id")
@@ -392,6 +445,15 @@ namespace AiControlCenter.Integrations.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ux_provider_oauth_states_hash");
 
                     b.ToTable("provider_oauth_states", "integrations");
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.N8nDispatchAdmission", b =>
+                {
+                    b.HasOne("AiControlCenter.Integrations.Domain.AgentRuntimeConnection", null)
+                        .WithMany()
+                        .HasForeignKey("RuntimeConnectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

@@ -1,5 +1,63 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## Independent JWT and OS-process crash verification — 2026-11-20
+
+Baseline HEAD: `91b21458c1fa26ff7253e88e82e933e53e44c4e8`; initial status: 6 modified / 9 untracked / 0 staged. The production admission, EF model and migration were reviewed without a new production fix. Status remains **Stage 5.1 partially completed**. Earlier unauthenticated/DI-reconstruction/seeded-row tests below are historical evidence and are not presented as these new proofs.
+
+### JWT concurrency proof
+
+- An isolated pinned n8n 2.47.5 container imports the **unaltered production workflow bytes**, including `authentication=jwtAuth`, and a separate ephemeral test-only JWT Auth credential (HS256/passphrase, 48 random signing bytes). No host `.env`, OAuth/PAT, provider credential or standard volume is read/imported.
+- Two separate OS processes run `AiControlCenter.N8nDispatchProbe` with production Integrations DI and the registered durable adapter. There is no production endpoint/feature-flag override; component tests resolve the registered adapter directly while normal runtime resolution stays blocked.
+- Both children wait for a `go` signal. The sole HTTP owner waits at a test-only DelegatingHandler barrier until both competing PostgreSQL insert attempts have completed (`claim:owner` and `claim:duplicate`). An independent DB read sees the committed `OutcomeUnknown` row, and read-only n8n SQLite sees zero executions before release.
+- After release, both processes receive the same successful result. SQLite in n8n contains **one** success execution (`id=1` in this focused fixture), matching the ID persisted in admission `result_json`. A third OS process replays it without `transport-dispatch`; SQLite remains at one execution. This excludes the misleading two-executions/one-no-op outcome.
+- Negative controls prove JWT enforcement: the production transport with the wrong signing key and a correctly signed but expired JWT are rejected; n8n execution count stays **0**. Tokens, signing keys, request bodies and raw child/CLI output are never printed.
+
+### Real forced-crash proof
+
+The test-only executable sends safe protocol markers over redirected stdout; test configuration goes only over stdin, not command arguments. The parent holds barriers, queries the independently committed row and n8n storage, then calls `Process.Kill` on its own tracked child process, waits for its nonzero exit and starts a fresh process with the same request/database. There is no graceful shutdown, prepared admission-row mutation or fixed crash delay in these tests. Bounded waits are failure deadlines, not timing substitutes.
+
+| Crash barrier                                        | Focused-run evidence                                                           | Admission before kill / after kill / after replay             | n8n executions before / after replay | Fresh process result                                |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------ | --------------------------------------------------- |
+| Before HTTP, committed claim visible                 | `barrier:before-http`; PID 3460 force-killed, exit -1; no `transport-dispatch` | Same claim/hash; `OutcomeUnknown`, result NULL, no completion | **0 → 0**                            | `Ambiguous / OutcomeUnknown`, no transport dispatch |
+| n8n accepted/responded, before adapter/result commit | `barrier:after-http:1`; SQLite execution ID 1; PID 5164 force-killed, exit -1  | Same claim/hash; `OutcomeUnknown`, result NULL, no completion | **1 → 1**                            | `Ambiguous / OutcomeUnknown`, no transport dispatch |
+
+PIDs/exit codes above are observations from this focused Windows run, not constants required by the tests. The post-response barrier holds the HTTP response before the adapter can return it to admission persistence. The second case proves an accepted upstream execution exists, but deliberately does **not** mark the AiControlCenter outcome successful. Neither scenario permits automatic redispatch, fallback or Resume; this is not exactly-once.
+
+### Review and verification scope
+
+- No new P0/P1/P2 production defect was confirmed: atomic unique claim precedes HTTP, ambient caller transactions are suppressed, replay/conflict/owner/connection isolation are retained, and orphaned claims cannot be re-acquired. Worker redelivery reuses terminal evidence or fails closed for an uncertain dispatch; delegated failures do not enter native fallback. Terminal Failed Runs cannot Resume.
+- Test-only build wiring was corrected during implementation: the probe is explicitly included in the solution and referenced as a non-runtime test build dependency, so a root Release build produces a Release probe on a clean checkout rather than relying on a previously built artifact.
+- New focused tests: **13/13 passed**, skipped 0, including JWT controls and both real process kills. A separate new full backend run passed **567/567**, skipped 0 (Services integration **164/164**, Gateway **26/26**). Both crash cases and JWT controls passed again within that full run.
+- Root Release solution build (including the Release probe): **0 warnings / 0 errors**. New full Angular suite: **150/150**, 23 test files; Angular production build passed. Scoped C# formatter verify and Markdown Prettier passed. Tracked/untracked whitespace and conflict/secret/artifact scans are clean; no generated outputs are candidates for Git.
+- No EF model/migration changes were made in this pass; a fresh Release Integrations pending-model check is clean. Production flags/registration semantics are unchanged from the prior durable-admission patch. The standard stack/DB/volumes/credentials, Hermes/OpenClaw/callbacks and model APIs were not used or modified. No staging, commit, push, PR or merge was performed.
+
+Verdict for this scope: **deduplication is ready for a separate local commit**, with normal n8n dispatch still blocked and Stage 5.1 partially completed. Final working-tree snapshot: 8 modified / 11 untracked / 0 staged; HEAD unchanged. This is not production readiness or browser/standard-stack acceptance.
+
+## Historical preliminary durable-admission pass — 2026-11-20
+
+Baseline: `91b21458c1fa26ff7253e88e82e933e53e44c4e8`, branch `feature/stage-5.1-runtime-adapters`, initial working tree clean. Status remains **Stage 5.1 partially completed**. The older 2026-11-19 report below is historical; its HEAD, Git status, Docker commands and counts are not a rerun of this pass.
+
+- Production DI now wraps the n8n transport with PostgreSQL durable admission. The composite primary key is owner + connection + idempotency key. A committed insert grants the sole dispatch claim; same-key/different-context requests receive `n8n_idempotency_conflict` without another HTTP call.
+- Completed normalized response/upstream ID is replayed across new independent DI instances. Initial `OutcomeUnknown` and persisted `Ambiguous` records are never automatically reclaimed, expired or resent. Caller transaction rollback cannot erase the independent claim/result commit. Result persistence is bounded separately from caller cancellation.
+- Migration `20261119224454_AddN8nDispatchAdmissions` adds the table, status constraint and connection FK with `Restrict`; previous migrations are unchanged. Tombstones must survive retention and restarts. Rolling back/deleting admission storage after dispatch invalidates the protection and requires separate operational reconciliation.
+- RED on the original compiled production registration: concurrent regression expected HTTP Calls=1, actual=2. This is a real PostgreSQL + synthetic HTTP regression, not upstream execution-count proof.
+- Real upstream proof uses a separate pinned n8n 2.47.5 Testcontainer and PostgreSQL Testcontainer. Two independent production DI adapters plus replay through a new DI instance return one result. Read-only SQLite metadata in that n8n container must contain exactly one success execution with the returned ID. The fixture clones the deterministic workflow with authentication disabled on an ephemeral loopback-only port; it does not import real secrets or alter the production JWT workflow.
+- Other regressions cover a barrier-held concurrent HTTP call with both SQL insert attempts completed; result replay/restart; response lost after fixture acceptance; orphaned crash-window claim; content conflict; owner/connection namespaces; foreign-owner rejection; unavailable admission table (zero HTTP); migration Down/Up; ambient transaction rollback.
+- The automatic restart test reconstructs DI instances over the same database; it does not claim an OS-process kill test. The crash-window test seeds the persisted no-result state in its isolated fixture.
+- The protection is at-most-one admission/dispatch through the registered adapter with the same retained database. It is not exactly-once execution or proof that an orphaned claim succeeded. Direct stock-webhook calls, different admission databases and deleted/restored stale tombstones are outside this guarantee.
+- `Experimental=true`, `VerifiedContract=false`, `SupportsIdempotency=false` and normal resolution blocking are unchanged. No standard-stack migration/deploy or manual/standard-stack Run, Resume, webhook or browser smoke was performed. Only the automated isolated webhook fixtures ran; there was no model request, device flow, credential change, staging, commit or push. Hermes/OpenClaw/callback implementation is unchanged.
+
+### New verification results for this pass
+
+- Focused `N8nDurableAdmissionTests|N8nRealExecutionAdmissionTests`: **10/10 passed**, skipped 0, on the final implementation (SQL barriers, ambient suppression and loopback binding included).
+- Full `dotnet test AiControlCenter.sln --configuration Release --no-build --maxcpucount:1`: **564/564 passed**, skipped 0. Services integration: 161/161; Gateway: 26/26. These are new runs, not previous acceptance counts.
+- Release solution build: **0 warnings, 0 errors**.
+- Full Angular suite: **150/150 passed**, 23 test files; Angular production build passed. No frontend source changed.
+- Release EF pending-model checks: Identity, ControlPlane, Orchestrator and Integrations all report no model changes since the last migration.
+- Scoped C# formatter verify, scoped Markdown Prettier, tracked/untracked whitespace check and conflict/secret/artifact scans are performed on this patch. No real credentials are used; fixed fixture signing strings/hash are explicitly synthetic. Standard Docker configuration, workflow export and persistent volumes are not changed.
+
+## Historical corrective evidence — 2026-11-19
+
 Date: 2026-11-19 (Europe/Kyiv). Verdict: **Stage 5.1 partially completed**.
 Branch: `feature/stage-5.1-runtime-adapters`; HEAD: `410cabd8897ebde52afdcdbbff344bf0a8c85b80`.
 No staging, commit, push, merge, AI generation, device flow or volume deletion was performed.

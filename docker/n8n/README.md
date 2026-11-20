@@ -54,9 +54,15 @@ The stock webhook contract does not provide durable pre-execution deduplication.
 concurrent requests with the same key produced two real upstream executions (`8`, `9`).
 The adapter therefore advertises `Experimental=true`, `VerifiedContract=false` and
 `SupportsIdempotency=false`; normal AiControlCenter execution resolution is blocked.
-Do not enable retry/fallback/Resume after a possibly accepted dispatch. A separate durable
-admission design or an explicitly approved scope change is required before production use.
+Integrations now has a PostgreSQL durable admission decorator before HTTP dispatch, keyed by
+owner, connection and idempotency key, with content-hash conflict detection and persisted result
+replay. The normal execution gate remains closed while this foundation is reviewed. See
+[durable admission](../../docs/architecture/agent-runtime-adapters.md#durable-admission-до-n8n-http-dispatch--20-листопада-2026).
+Never enable retry/fallback/Resume for an ambiguous outcome. Keep admission tombstones: they
+are not leases and cannot be automatically expired/reclaimed. This is not exactly-once.
 
 The opt-in diagnostic `scripts/verification/Test-N8nWebhookConcurrency.ps1
 -ConfirmDeterministicWorkflow` sends only two local deterministic requests and prints safe
-execution metadata. It does not prove deduplication; it records the known limitation.
+execution metadata. It bypasses Integrations admission and does not prove its deduplication;
+do not use it for acceptance of the new guard. Automated isolated tests exercise the production
+DI adapter and independently count real n8n executions; they do not touch the standard stack.
