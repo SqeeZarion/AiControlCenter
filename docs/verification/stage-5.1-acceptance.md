@@ -1,5 +1,52 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## Isolated Gateway → RabbitMQ → Worker → n8n E2E — 2026-11-22
+
+Baseline: `092f5b664e093bf0ce2ae75f0301225f961a5c51`, branch `feature/stage-5.1-runtime-adapters`, clean working tree. **PASS for this isolated E2E scope; Stage 5.1 remains partially completed.** This does not enable normal n8n dispatch or claim exactly-once execution/production readiness.
+
+### Composition and migration
+
+- `N8nGatewayWorkerE2eTests.MigratedGatewayRunAndWorkerLogicalRedeliveryKeepOneJwtAuthenticatedN8nExecution` starts production Identity, Gateway/YARP, ControlPlane, Orchestrator, Worker and Integrations entry points on real loopback Kestrel HTTP/1 and HTTP/2 sockets. There is no TestServer, fake Gateway, fake RabbitMQ, replacement consumer or direct adapter call in the scenario.
+- PostgreSQL 17.5, RabbitMQ 4.1.4 and pinned n8n 2.47.5 are separate disposable Testcontainers on a unique fixture network. Application hosts run in the test process, not application Docker images. A test-only DNS bridge maps the exact allowlisted `n8n-e2e:5678` destination to the isolated n8n container's random loopback port; real HTTP transport, redirect/proxy blocking and the production JWT adapter are retained. This is not standard Compose/server deployment evidence.
+- n8n imports the unaltered repository workflow bytes, including `authentication=jwtAuth`, with an ephemeral synthetic HS256 credential. No standard `.env`, database, volume, user credential or model API is used. Access tokens are issued by the real Identity login API through Gateway, after bootstrap and mandatory password change; no manually signed test access token or authentication replacement is used.
+- EF `IMigrator` first creates the previous Integrations schema at `20261112125253_AddAgentRuntimeConnections`. An independent SQL query confirms the admission table is absent. The same migrator then applies `20261119224454_AddN8nDispatchAdmissions`: `integrations.__EFMigrationsHistory` gains precisely that migration, the table exists, and pending model changes are zero. No `EnsureCreated` or manual schema/status update is involved. Identity, ControlPlane and Orchestrator also use their actual migrations in the isolated PostgreSQL.
+
+### Gate, successful Run and processed logical repeat
+
+| Evidence                             | Observed result in the final focused run                                                                                   |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Ordinary capabilities                | `Experimental=true`, `VerifiedContract=false`, `SupportsIdempotency=false`                                                 |
+| Negative Gateway agent creation      | HTTP 400 / `RuntimeConnectionUnavailable`; zero Runs and **0** executions in n8n storage                                   |
+| Run                                  | `63c1872d-a78a-42ff-8811-3cef5e169dc3` — Succeeded                                                                         |
+| Step                                 | `c10b4d4b-9653-4f9d-a79c-9331e8695566` — Succeeded, completion timestamp present                                           |
+| ExternalExecution                    | `4825d3c9-aecf-1551-a3c3-19dfa1e60a58` — Succeeded / TransportAccepted, completion timestamp present                       |
+| Upstream n8n execution               | `1` — success, matches ExternalExecution and admission result                                                              |
+| Terminal result                      | `n8n deterministic execution 1 completed`, identical in Run, ExternalExecution and admission                               |
+| Admission                            | Completed; key `63c1872da78a42ff88113cef5e169dc3:runtime:1`; claim/hash/result/completion timestamp unchanged after repeat |
+| First Worker envelope                | `3a29a970-08ea-4078-8375-a93889941865`                                                                                     |
+| Second Worker envelope               | `8ca70000-d4b5-1d23-e409-08df4821a277`                                                                                     |
+| Logical job MessageId                | `3a29a970-08ea-4078-8375-a93889941865` — identical in both deliveries                                                      |
+| n8n executions before → after repeat | **1 → 1**, querying **all statuses**, not only successes                                                                   |
+| Persisted totals after repeat        | 1 Run, 1 Step, 1 ExternalExecution, 0 AI provider attempts; terminal result/revision unchanged                             |
+
+The positive case uses a capability decorator defined **only in the test assembly**, initially disabled. After the negative control, it permits exactly the authenticated synthetic owner and the connection created by that owner. Only capability metadata for that pair is decorated; owner/connection lookup, endpoint policy, secret encryption/decryption, health check, gRPC authentication, actual durable admission and actual HTTP/JWT dispatch are unchanged. No production feature flag, registration, `Experimental`/`Verified` value or normal-dispatch gate is changed.
+
+The repeat is explicitly a **test re-publication of the same logical task**, sent through the actual RabbitMQ queue after first completion, not an AMQP nack/requeue. It uses a fresh envelope MessageId with the complete original `ExecuteAiAgentRunV1` payload unchanged, including logical MessageId, Run ID and snapshot. MassTransit's receive observer records two successful `PostConsume` callbacks naming the production `AiAgentRunConsumer`; both have `Redelivered=false`. Thus broker/inbox filtering cannot substitute for the second Worker invocation. The production terminal-Run guard prevents redispatch. This E2E does not claim a second admission insert: lower-level concurrent/restart/crash admission guarantees remain covered by the separate regression tests below.
+
+The workflow-wide n8n SQLite query has no success-only or correlation filter, so an extra failed/no-op execution would fail the test. The stored upstream ID and terminal result are checked against that history before and after repeat. One Run is created via Gateway per fresh E2E fixture, with no Resume or direct database lifecycle mutation.
+
+### New commands and verification
+
+```powershell
+dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-restore --filter FullyQualifiedName~N8nGatewayWorkerE2eTests --logger "console;verbosity=detailed" --maxcpucount:1
+dotnet build AiControlCenter.sln --configuration Release --no-restore --maxcpucount:1 --verbosity quiet
+dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-build --filter "FullyQualifiedName~N8nGatewayWorkerE2eTests|FullyQualifiedName~N8nDurableAdmissionTests|FullyQualifiedName~N8nRealExecutionAdmissionTests|FullyQualifiedName~WorkerRabbitMqTransportTests|FullyQualifiedName~ExternalExecutionApplicationServiceTests|FullyQualifiedName~WorkerConsumerTests" --logger "console;verbosity=detailed" --maxcpucount:1
+dotnet format tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --no-restore --include tests/Integration/AiControlCenter.Services.IntegrationTests/N8nGatewayWorkerE2eTests.cs --verify-no-changes
+git diff --check
+```
+
+The standalone E2E passed **1/1**. Its initial harness run failed before creating a Run because the synthetic agent supplied a zero budget, which the existing validator rejects; the fixture now supplies a valid positive ceiling with no model routes. This was not a production deduplication failure. The final focused E2E/regression set passed **29/29**, skipped 0, in 3.58 minutes, including the new full-path test, durable admission tests, authenticated real-n8n concurrency and both forced-process-crash tests, actual RabbitMQ Worker transport, delegated execution and terminal-state regressions. Release solution build: **0 warnings / 0 errors**; scoped C# formatter verification, Markdown Prettier and tracked/untracked whitespace/conflict/secret-pattern scans passed. Full backend/Angular suites, browser smoke and standard Docker stack are not rerun in this task. No production source, migration, deployment configuration or normal runtime capabilities were changed; no staging, commit, push, PR or merge was performed.
+
 ## Independent JWT and OS-process crash verification — 2026-11-20
 
 Baseline HEAD: `91b21458c1fa26ff7253e88e82e933e53e44c4e8`; initial status: 6 modified / 9 untracked / 0 staged. The production admission, EF model and migration were reviewed without a new production fix. Status remains **Stage 5.1 partially completed**. Earlier unauthenticated/DI-reconstruction/seeded-row tests below are historical evidence and are not presented as these new proofs.
