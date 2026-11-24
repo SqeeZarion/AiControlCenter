@@ -34,6 +34,12 @@ namespace AiControlCenter.Integrations.Infrastructure.Persistence.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("configuration_json");
 
+                    b.Property<int>("ConfigurationRevision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("configuration_revision");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -169,6 +175,49 @@ namespace AiControlCenter.Integrations.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_n8n_admission_status", "status IN ('OutcomeUnknown', 'Completed', 'Ambiguous')");
                         });
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.N8nExecutionGrant", b =>
+                {
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<Guid>("RuntimeConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("runtime_connection_id");
+
+                    b.Property<DateTimeOffset>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("approved_at");
+
+                    b.Property<string>("ConfigurationHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("configuration_hash");
+
+                    b.Property<string>("PublishedVersionId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("published_version_id");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<string>("WorkflowHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("workflow_hash");
+
+                    b.HasKey("OwnerUserId", "RuntimeConnectionId");
+
+                    b.HasIndex("RuntimeConnectionId");
+
+                    b.ToTable("n8n_execution_grants", "integrations");
                 });
 
             modelBuilder.Entity("AiControlCenter.Integrations.Domain.ProviderConnection", b =>
@@ -448,6 +497,15 @@ namespace AiControlCenter.Integrations.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("AiControlCenter.Integrations.Domain.N8nDispatchAdmission", b =>
+                {
+                    b.HasOne("AiControlCenter.Integrations.Domain.AgentRuntimeConnection", null)
+                        .WithMany()
+                        .HasForeignKey("RuntimeConnectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.N8nExecutionGrant", b =>
                 {
                     b.HasOne("AiControlCenter.Integrations.Domain.AgentRuntimeConnection", null)
                         .WithMany()

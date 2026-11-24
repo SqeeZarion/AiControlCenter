@@ -6,6 +6,62 @@ Stage 5.1 додає єдиний versioned контракт делегован�
 
 `NativeOpenAI` — історична назва persisted enum. У UI він називається **Native Worker** і означає чинний Stage 5 шлях через Worker та owner-scoped provider routes; це не прямий виклик OpenAI.
 
+## Контрольований допуск n8n — 22 листопада 2026
+
+**Stage 5.1 partially completed.** За замовчуванням dispatch n8n заборонений, зокрема для legacy `Healthy` connections. Допуск не глобальний: тільки конкретний `(owner_user_id, runtime_connection_id)` може отримати persisted `n8n_execution_grants`. `Experimental=true` і `SupportsIdempotency=false` залишаються; `VerifiedContract=true` та `ControlledExecutionEnabled=true` повертаються лише для відповідного чинного допуску. Це перевірка конкретного pinned контракту, не production-readiness усього runtime.
+
+### Підготовка довіреного workflow
+
+Operator має опублікувати незмінений `docker/n8n/workflows/aicontrolcenter-n8n-webhook-v1.json` у pinned n8n 2.47.5. Підтримується тільки workflow ID `AiCCN8nWebhookV1`, контракт `aicontrolcenter.n8n-webhook.v1`, path `webhook/aicontrolcenter-agent-v1` та JWT credential reference з цього шаблону. Інші workflows, довільні nodes/options або caller-claimed версії не схвалюються.
+
+Окремий server-controlled read-only API key із scope `workflow:read` необхідний для inspection. Він створюється оператором у n8n Settings → n8n API, монтується в Integrations як read-only secret file і ніколи не вводиться в connection JSON або API request. [Офіційна n8n authentication документація](https://docs.n8n.io/api/authentication/) описує header `X-N8N-API-KEY` і scoped keys. Не надавати workflow write/execute чи credential read permissions.
+
+Deployment configuration Integrations (за замовчуванням `Deployments=[]`):
+
+```json
+{
+  "AgentRuntimes": {
+    "AllowedHosts": ["n8n"],
+    "N8nVerification": {
+      "Deployments": [
+        {
+          "Endpoint": "http://n8n:5678",
+          "ApiKeyPath": "/run/secrets/n8n-workflow-read-key"
+        }
+      ]
+    }
+  }
+}
+```
+
+Еквівалентні .NET environment keys: `AgentRuntimes__N8nVerification__Deployments__0__Endpoint` та `AgentRuntimes__N8nVerification__Deployments__0__ApiKeyPath`. Це довірене deployment налаштування, не дозвіл виконання. Наявність endpoint у списку не створює grant. Основний Compose stack цим patch не активується й не перебудовується.
+
+### Видати або відкликати допуск
+
+1. Увійти штатно як **Admin**, змінити тимчасовий пароль. Поточна область адміністрування — лише власні owner-scoped connections; owner береться з JWT `sub`, не з body. Неадмін отримує 403; інший Admin для чужого connection — 404.
+2. Створити connection із write-only HS256 secret і наведеним вище контрактом. Через `GET /api/integrations/v1/agent-runtimes` отримати його актуальний `version` (`xmin`). Саме редагування/health check не надає допуску.
+3. Через Gateway виконати authenticated `PUT /api/integrations/v1/agent-runtimes/{connectionId}/n8n-execution` з body `{"enabled":true,"version":123}` (123 замінити фактичною server version). Сервер робить тільки GET `/api/v1/workflows/AiCCN8nWebhookV1`, не запускає webhook. Перевіряє active state, `activeVersionId`, **published** nodes/credentials/connections та settings проти embedded шаблону. Draft/health/введений номер версії доказом не є. Response містить тільки enabled/code/approvedAt, не inspection key чи workflow body.
+4. Виконати звичайний `POST /api/integrations/v1/agent-runtimes/{connectionId}/validate`, щоб оновити health; після цього сервер пропонує connection для вибору. Angular читає серверні capabilities/status, а не вмикає runtime локально. Окремих grant-кнопок у UI поки немає: адміністрування виконується через цей API.
+5. Відкликання: той самий PUT з `{"enabled":false,"version":123}`, використовуючи **актуальний** version. Не видаляється connection, secret, Run, ExternalExecution або admission tombstone. Health сам по собі не поверне допуск.
+
+Grant містить hash endpoint + canonical configuration + secret version/protected-secret binding + монотонний `configuration_revision`, digest перевіреного workflow та його published version ID. Зміна endpoint, path, contract/configuration або credentials вимагає нового схвалення; **A → B → A не відновлює старий grant**. Републікація/зміна published workflow також блокує dispatch до нового схвалення. Grant переживає restart; втрата key ring або довіреної deployment configuration не дає автоматичного обходу. Міграція `20261122162957_AddN8nExecutionGrants` створює таблицю grants і `configuration_revision=1` для старих connections, але не створює жодного дозволу.
+
+### Dispatch і гонка відкликання
+
+Безпосередньо перед dispatch Integrations знову читає connection/grant із PostgreSQL, звіряє binding і повторно інспектує published workflow. Connection row утримується через `FOR NO KEY UPDATE` до завершення bounded dispatch; grant/revoke та звичайне редагування серіалізуються тим самим row lock. Цей lock сумісний із FK `KEY SHARE` незалежної admission transaction. Загальний bound dispatch-control — 60 секунд; очікування lock — максимум 20 секунд. Неоднозначна помилка після можливої межі HTTP повертає `Ambiguous / OutcomeUnknown`, а не retryable preflight failure.
+
+Inspection має один власний 10-секундний deadline, спільний для HTTP headers, отримання stream і всіх читань body (ліміт 1 MiB); він не перезапускається на кожному chunk. Цей linked cancellation token також діє під час видачі grant у `SetAsync`. Внутрішнє вичерпання часу повертає typed `n8n_workflow_inspection_timeout`; caller cancellation поширюється як cancellation, не підміняється внутрішнім timeout. Response/stream і transaction звільняються, чинний grant не змінюється і новий не видається. `HttpClient` не має другого header-only таймера: скінченний загальний бюджет забезпечує verifier.
+
+- Якщо revoke **закомічено до** отримання dispatch lock, завдання в черзі/раніше збережений агент не може відправити webhook.
+- Якщо dispatch уже отримав lock і пройшов перевірки, revoke очікує його завершення. Такий уже допущений запит ще може бути відправлений до того, як revoke стане ефективним. Успішна відповідь revoke означає committed заборону наступним dispatch; вона не скасовує виконання запиту, який уже був допущений/відправлений. Timeout/conflict revoke — це не успішне відкликання.
+- Атомарний admission `INSERT` комітиться **до HTTP**, незалежно від зовнішньої transaction. Missing migration, grant/admission storage outage або inspection failure до dispatch повертають typed fail-closed code без webhook. Якщо межа вже невідома — `Ambiguous`, без retry/fallback/Resume. Усі інстанси повинні використовувати ту саму retained PostgreSQL.
+
+Це контрольований at-most-one dispatch, не exactly-once. Published n8n instance, його DNS, administrators і inspection key залишаються deployment trust boundary: цей механізм не є sandbox для скомпрометованого n8n. Прямий виклик webhook поза Integrations не захищений admission. Втрата/видалення tombstones або відновлення stale DB не є дозволеним способом повтору.
+
+TOCTOU між inspection GET і webhook POST залишається: PostgreSQL lock не блокує републікацію в n8n, а POST не є атомарно прив'язаним до перевіреного `activeVersionId`. Оператор має відкликати допуск і дочекатися завершення вже допущених запитів до зміни workflow, а потім схвалити нову версію. Inspection deadline цього зовнішнього обмеження не усуває.
+
+Ізольований E2E використовує справжній Admin API, production authorization/control/admission/Worker, RabbitMQ та реальний n8n API/JWT workflow; тестовий capability decorator більше не використовується. Component/crash admission fixtures із pass-through control перевіряють **тільки** нижній шар дедуплікації, а не цей дозвіл. Фактичні результати та межі доказів — у [acceptance report](../verification/stage-5.1-acceptance.md).
+
 ```mermaid
 flowchart LR
     UI[Angular] --> GW[Gateway]
@@ -130,19 +186,19 @@ Hermes рекламує cancel capability за перевіреним Runs API. 
 - Hermes official v0.23.1 container повернув `200` на `/v1/health` і advertised `run_submission`, `run_status`, `run_stop`. Санітизований startup diagnostic зафіксував `nous_auth_missing`: official documentation вимагає хоча б один LLM provider. Run не створювався, model request і платний виклик не виконувалися.
 - OpenClaw official 2026.11.3 container пройшов `/healthz`, `/readyz` та authenticated Gateway health RPC (`ok=true`) у режимі `--allow-unconfigured`; жоден agent method не викликався. Documentation підтверджує WebSocket protocol v4, `connect` handshake, scopes і accepted/final agent responses. Agent execution запускає provider-backed agent turn, а credential-free deterministic operation не задокументована. Тому поточний HTTP stub не підмінюється неофіційним transport і `OpenClaw` залишається `Unsupported`.
 
-### Історичний n8n idempotency boundary та поточний gate
+### Історичний n8n idempotency boundary та початковий gate
 
 До corrective pass 20 листопада AiControlCenter зберігав deterministic `ExternalExecution`, але не мав окремого admission gate в Integrations. Production webhook n8n створює власний execution до виконання workflow nodes: прямий повторний HTTP delivery з тим самим `Idempotency-Key` може створити другий upstream execution, навіть якщо workflow одразу розпізнає duplicate. Новий durable decorator нижче закриває цей boundary для викликів через Integrations. Він не робить stock webhook ідемпотентним і не відкриває production dispatch; ambiguous retry/fallback лишаються заблокованими.
 
 Контрольований concurrent PoC pinned n8n 2.47.5 відправив два одночасні deterministic requests із key/correlation `concurrency-91614127ae714d008663b6aca6e6eee0`: обидва отримали `200`, але upstream execution IDs — `8` і `9`. Read-only SQLite metadata підтвердила два `success` executions. Це не exactly-once гарантія. Відтворення: `scripts/verification/Test-N8nWebhookConcurrency.ps1 -ConfirmDeterministicWorkflow`; script друкує тільки safe IDs/status, не secret/JWT/raw response.
 
-Тому n8n має `Experimental=true`, `VerifiedContract=false`, `SupportsIdempotency=false`. Навіть persisted legacy `Healthy` connection проєктується як `Experimental`; server-side resolution блокує execution до transport, а Angular не дозволяє вибрати його для нових запусків. Hermes також лишається `Experimental` без live execution proof. Health успіх не вмикає Verified. Це безпечний blocked fallback, не реалізація durable deduplication. Regression із двома конкурентними application requests підтверджує нуль upstream calls за цього guard.
+Тому за замовчуванням n8n має `Experimental=true`, `VerifiedContract=false`, `SupportsIdempotency=false`. Навіть persisted legacy `Healthy` connection без чинного контрольованого допуску проєктується як `Experimental`; server-side resolution блокує execution до transport, а Angular не дозволяє вибрати його для нових запусків. Hermes також лишається `Experimental` без live execution proof. Health успіх не вмикає Verified. Вузький виняток для конкретного n8n connection описаний у новому розділі контрольованого допуску вище.
 
 Офіційні [Data Tables](https://docs.n8n.io/build/work-with-data/data-tables/) придатні для persistent markers, але документація не встановлює atomic unique-claim/admission гарантію до webhook execution. [Workflow static data](https://docs.n8n.io/code/cookbook/builtin/get-workflow-static-data/) експериментальні й можуть бути ненадійними за високої частоти. На їхній основі тут не заявляється exactly-once. Цей історичний gate збережено; новий admission layer нижче перевіряється ізольовано, без відкриття звичайного dispatch.
 
 ### Durable admission до n8n HTTP dispatch — 20 листопада 2026
 
-Production DI реєструє `DurableN8nAgentRuntimeAdapter`, який обгортає наявний n8n transport. Шлях: Orchestrator `ExternalExecution` → Worker → authenticated Integrations gRPC → незмінний runtime gate → durable adapter → n8n webhook. Новий механізм не обходить gate: `Experimental=true`, `VerifiedContract=false`, `SupportsIdempotency=false` залишаються незмінними; звичайні Start requests і раніше заблоковано resolution service.
+Production DI реєструє `DurableN8nAgentRuntimeAdapter`, який обгортає наявний n8n transport. Шлях: Orchestrator `ExternalExecution` → Worker → authenticated Integrations gRPC → owner/connection execution control → durable admission → n8n webhook. Сам admission не надає дозволу. За замовчуванням Start заблокований; із 22 листопада конкретне підключення може отримати перевірений контрольований допуск за описаним вище протоколом. `Experimental=true` і `SupportsIdempotency=false` зберігаються.
 
 Таблиця Integrations `n8n_dispatch_admissions` має composite primary key `(owner_user_id, runtime_connection_id, idempotency_key)`. Атомарний `INSERT ... ON CONFLICT DO NOTHING` комітиться **до** HTTP і поза caller ambient transaction. Лише переможець insert може викликати transport. Кілька інстансів використовують одну PostgreSQL, а не process lock, cache чи workflow static data. Workflow не отримує доступу до цієї БД.
 
@@ -155,7 +211,7 @@ Production DI реєструє `DurableN8nAgentRuntimeAdapter`, який обг�
 
 Це **at-most-one admission/dispatch через цей adapter**, не exactly-once виконання. Claim без результату не доводить, що workflow виконався. Crash між claim і HTTP може означати нуль executions; crash після прийняття може означати невідомий результат. Повний стандартний Docker/browser шлях з новою migration в цьому завданні не розгортався.
 
-Поточний real-n8n тест використовує окремі PostgreSQL і pinned n8n 2.47.5 Testcontainers та **незмінений production JWT workflow** з окремим випадковим тестовим HS256 credential. Два незалежні OS-процеси з production DI синхронізуються за обома SQL insert attempts і transport barrier: після release SQLite n8n містить один success execution, ID якого збігається з persisted result. Третій процес повертає replay без нового HTTP. Wrong-signature та expired JWT негативні контроли залишають нуль executions. Старий unauthenticated fixture цього не доводив і збережений у звіті лише як історична перевірка.
+Component real-n8n тест використовує окремі PostgreSQL і pinned n8n 2.47.5 Testcontainers та **незмінений production JWT workflow** з окремим випадковим тестовим HS256 credential. Два незалежні OS-процеси з production admission/transport (і test-only pass-through execution control лише для ізоляції цього нижнього шару) синхронізуються за обома SQL insert attempts і transport barrier: після release SQLite n8n містить один success execution, ID якого збігається з persisted result. Третій процес повертає replay без нового HTTP. Wrong-signature та expired JWT негативні контроли залишають нуль executions. Штатний Admin-допуск окремо перевіряється Gateway/Worker E2E без pass-through. Старий unauthenticated fixture цього не доводив і збережений у звіті лише як історична перевірка.
 
 Два окремі crash regression cases примусово завершують тільки створений тестом дочірній процес (`Process.Kill`, не graceful stop): (1) committed claim, до HTTP — n8n **0 → 0** після нового процесу/replay; (2) після відповіді n8n, до admission result commit — n8n **1 → 1**. Точки crash утримуються IPC/DelegatingHandler barriers, а не sleep; незалежні DB reads підтверджують той самий claim, `OutcomeUnknown`, result NULL. Новий процес повертає `Ambiguous` без transport dispatch. У цих cases БД не підмінюється підготовленим станом. Probe — лише test executable з redirected stdin/stdout; secrets не передаються в arguments/logs. Це component/infrastructure proof з реальною JWT authentication, не нова browser/Gateway/standard-stack acceptance і не production readiness.
 
@@ -239,7 +295,7 @@ Health probe не запускає Run або AI generation. Поточні pers
 5. Orchestrator `ExternalExecution` dispatch state і safe error;
 6. RabbitMQ Worker consumer і backlog.
 
-`OpenClaw` не треба «виправляти» випадковим REST/CLI wrapper: до реалізації official versioned WebSocket transport він залишається `Unsupported`. n8n workflow live-перевірений, але connection не вважається production-ready до authenticated Agent Run і вирішення upstream pre-execution idempotency. Жоден із цих gaps не змінює Native Worker path.
+`OpenClaw` не треба «виправляти» випадковим REST/CLI wrapper: до реалізації official versioned WebSocket transport він залишається `Unsupported`. Перевірений n8n connection може отримати лише контрольований допуск; це не робить весь runtime production-ready і не змінює Native Worker path.
 
 ## Threat model і deployment policy
 

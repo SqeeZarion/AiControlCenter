@@ -23,7 +23,7 @@ public sealed class AgentRuntimeConnectionServiceTests
         var tasks = Enumerable.Range(0, 2).Select(_ => Task.Run(async () =>
         {
             await gate.Task;
-            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await Assert.ThrowsAnyAsync<InvalidOperationException>(async () =>
             {
                 var resolved = await service.ResolveAsync(owner, connection.Id, AgentRuntimeKind.N8n, default);
                 await resolved.Adapter.StartAsync(resolved.Connection, resolved.Secret, request, default);

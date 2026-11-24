@@ -15,7 +15,8 @@ public sealed record AgentRuntimeCapabilities(
     bool SupportsPolling = false,
     bool SupportsAsyncResult = false,
     string VerificationSource = "",
-    bool Experimental = false);
+    bool Experimental = false,
+    bool ControlledExecutionEnabled = false);
 
 public sealed record AgentRuntimeHealth(bool Healthy, string Code, string? SafeMessage, DateTimeOffset CheckedAt);
 public sealed record AgentRuntimeCatalogDto(AgentRuntimeKind RuntimeType, string DisplayName,

@@ -187,6 +187,29 @@ describe('AgentFormComponent AI routing', () => {
     expect(option.disabled).toBe(true);
   });
 
+  it('uses server-scoped controlled admission for n8n and stops offering it after revocation', async () => {
+    const fixture = TestBed.createComponent(AgentFormComponent);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.loading()).toBe(false));
+    const runtime = runtimeCatalog('N8n', 'Healthy', true);
+    runtime.capabilities.experimental = true;
+    runtime.capabilities.controlledExecutionEnabled = true;
+    fixture.componentInstance.runtimeCatalog.set([runtime]);
+    expect(fixture.componentInstance.runtimeSelectable('N8n')).toBe(true);
+    fixture.componentInstance.runtimeCatalog.set([
+      {
+        ...runtime,
+        capabilities: {
+          ...runtime.capabilities,
+          verifiedContract: false,
+          supportsStart: false,
+          controlledExecutionEnabled: false,
+        },
+      },
+    ]);
+    expect(fixture.componentInstance.runtimeSelectable('N8n')).toBe(false);
+  });
+
   it('offers an eligible Local Copilot CLI preset and auto-selects the only connection', async () => {
     const fixture = TestBed.createComponent(AgentFormComponent);
     fixture.detectChanges();

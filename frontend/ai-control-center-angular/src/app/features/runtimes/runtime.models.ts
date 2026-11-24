@@ -23,6 +23,7 @@ export interface AgentRuntimeCapabilities {
   supportsAsyncResult: boolean;
   verificationSource: string;
   experimental?: boolean;
+  controlledExecutionEnabled?: boolean;
 }
 
 export interface AgentRuntimeConnectionDto {

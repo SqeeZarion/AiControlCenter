@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
 using AiControlCenter.Grpc.Contracts.V1;
@@ -34,6 +35,15 @@ public sealed class AgentRuntimeExecutionGrpcService(AgentRuntimeConnectionServi
         {
             throw new RpcException(new Status(StatusCode.NotFound, "Runtime connection was not found."));
         }
+        catch (Exception error) when (runtime == AgentRuntimeKind.N8n
+            && (error is DbException || error is InvalidOperationException { InnerException: DbException or TimeoutException }))
+        {
+            return new ValidateAgentRuntimeConnectionReply { Available = false, Code = "n8n_execution_store_unavailable" };
+        }
+        catch (N8nExecutionControlException error)
+        {
+            return new ValidateAgentRuntimeConnectionReply { Available = false, Code = error.Code };
+        }
         catch (InvalidOperationException)
         {
             return new ValidateAgentRuntimeConnectionReply
@@ -49,15 +59,48 @@ public sealed class AgentRuntimeExecutionGrpcService(AgentRuntimeConnectionServi
         if (!Guid.TryParse(request.RunId, out var runId) || runId == Guid.Empty
             || request.StepSequence <= 0 || !DateTimeOffset.TryParse(request.DeadlineAt, out var deadline))
             throw new RpcException(new Status(StatusCode.InvalidArgument, "Valid run, step and deadline are required."));
+        var adapterEntered = false;
         try
         {
             var resolved = await connections.ResolveAsync(owner, connectionId, runtime, context.CancellationToken);
+            adapterEntered = true;
             var result = await resolved.Adapter.StartAsync(resolved.Connection, resolved.Secret,
                 new(owner, runId, request.StepSequence, request.OperationId, request.CorrelationId,
                     request.IdempotencyKey, request.Input,
                     string.IsNullOrWhiteSpace(request.SystemPrompt) ? null : request.SystemPrompt,
                     deadline, null, null), context.CancellationToken);
             return Map(result);
+        }
+        catch (Exception error) when (runtime == AgentRuntimeKind.N8n && !adapterEntered
+            && (error is DbException || error is InvalidOperationException { InnerException: DbException or TimeoutException }))
+        {
+            return new AgentRuntimeExecutionReply
+            {
+                State = "Failed",
+                DispatchEvidence = "NotStarted",
+                SafeErrorCode = "n8n_execution_store_unavailable",
+                SafeError = "n8n execution storage is unavailable; no webhook was sent.",
+            };
+        }
+        catch (N8nExecutionControlException error) when (!adapterEntered)
+        {
+            return new AgentRuntimeExecutionReply
+            {
+                State = "Failed",
+                DispatchEvidence = "NotStarted",
+                SafeErrorCode = error.Code,
+                SafeError = "n8n controlled execution is disabled or requires configuration verification.",
+            };
+        }
+        catch (Exception) when (runtime == AgentRuntimeKind.N8n && adapterEntered)
+        {
+            return new AgentRuntimeExecutionReply
+            {
+                State = "Ambiguous",
+                DispatchEvidence = "OutcomeUnknown",
+                SafeErrorCode = "n8n_dispatch_outcome_unknown",
+                SafeError = "The n8n outcome is unknown; retry, fallback and Resume are blocked.",
+            };
         }
         catch (InvalidOperationException exception)
         {

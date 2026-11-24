@@ -56,6 +56,9 @@ public static class DependencyInjection
         services.AddScoped<IAgentRuntimeAdapter, HermesAgentRuntimeAdapter>();
         services.AddScoped<N8nAgentRuntimeAdapter>();
         services.AddScoped<IN8nDispatchAdmission, PostgresN8nDispatchAdmission>();
+        services.AddScoped(provider => new N8nWorkflowVerifier(provider.GetRequiredService<IHttpClientFactory>(),
+            configuration, provider.GetRequiredService<AgentRuntimeEndpointPolicy>()));
+        services.AddScoped<IN8nExecutionControl, PostgresN8nExecutionControl>();
         services.AddScoped<IAgentRuntimeAdapter, DurableN8nAgentRuntimeAdapter>();
         services.AddScoped<IAgentRuntimeAdapter, OpenClawAgentRuntimeAdapter>();
         services.AddOptions<ProviderConnectionFeatureOptions>()

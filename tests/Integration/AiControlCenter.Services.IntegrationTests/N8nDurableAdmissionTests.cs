@@ -230,11 +230,24 @@ public sealed class N8nDurableAdmissionTests : IAsyncLifetime
                 ["DataProtection:KeysPath"] = Path.Combine(Path.GetTempPath(), "aicc-n8n-test-keys-unused"),
                 ["AgentRuntimes:AllowedHosts:0"] = "n8n",
             }).Build());
+        // These component regressions isolate durable admission. The Gateway E2E uses the real
+        // IN8nExecutionControl and actual Admin authorization instead of this test-only pass-through.
+        services.AddScoped<IN8nExecutionControl, AdmissionComponentControl>();
         if (handler is not null)
             services.AddHttpClient("agent-runtime").ConfigurePrimaryHttpMessageHandler(() => handler);
         if (observer is not null)
             services.AddDbContext<IntegrationsDbContext>(options => options.AddInterceptors(observer));
         return services.BuildServiceProvider(validateScopes: true);
+    }
+
+    private sealed class AdmissionComponentControl : IN8nExecutionControl
+    {
+        public Task<N8nExecutionAccess> GetAsync(AgentRuntimeConnection connection, CancellationToken token) =>
+            Task.FromResult(new N8nExecutionAccess(false, "component_fixture"));
+        public Task<N8nExecutionAccess> SetAsync(Guid owner, Guid connection, uint version, bool enabled, CancellationToken token) =>
+            throw new NotSupportedException();
+        public Task<AgentRuntimeStartResult> DispatchAsync(AgentRuntimeConnection connection,
+            Func<CancellationToken, Task<AgentRuntimeStartResult>> dispatch, CancellationToken token) => dispatch(token);
     }
 
     internal static IAgentRuntimeAdapter Adapter(AsyncServiceScope scope) => scope.ServiceProvider

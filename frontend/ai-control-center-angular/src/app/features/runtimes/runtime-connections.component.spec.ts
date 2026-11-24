@@ -6,6 +6,44 @@ import { RuntimeConnectionsComponent } from './runtime-connections.component';
 import { AgentRuntimeConnectionDto } from './runtime.models';
 
 describe('RuntimeConnectionsComponent verification boundaries', () => {
+  it('keeps Experimental visible but distinguishes a server-granted controlled execution', async () => {
+    const api = {
+      list: vi.fn(() => of([])),
+      catalog: vi.fn(() =>
+        of([
+          {
+            runtimeType: 'N8n',
+            displayName: 'n8n',
+            status: 'Healthy',
+            configuredConnections: 1,
+            healthyConnections: 1,
+            capabilities: {
+              configured: true,
+              verifiedContract: true,
+              supportsStart: true,
+              experimental: true,
+              controlledExecutionEnabled: true,
+              contractVersion: 'v1',
+            },
+          },
+        ]),
+      ),
+    };
+    await TestBed.configureTestingModule({
+      imports: [RuntimeConnectionsComponent],
+      providers: [
+        { provide: AuthStore, useValue: { hasAnyRole: () => false } },
+        { provide: RuntimeApiService, useValue: api },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(RuntimeConnectionsComponent);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.loading()).toBe(false));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Experimental');
+    expect(fixture.nativeElement.textContent).toContain('контрольований допуск');
+    expect(fixture.nativeElement.textContent).not.toContain('виконання заблоковано');
+  });
   it('shows experimental evidence, safe error and last health without returning the secret', async () => {
     const item: AgentRuntimeConnectionDto = {
       id: 'n8n-1',

@@ -77,7 +77,7 @@ docker compose down
 
 ### Статус Agent Runtime Adapters
 
-Stage 5.1 реалізовано частково. Native Worker залишається production-like шляхом виконання. Офіційний n8n-контейнер і versioned deterministic webhook перевірені локально з короткоживучим JWT, однак два конкурентні requests з одним key створили два upstream executions. n8n та Hermes залишаються `Experimental`, `Verified=false`; server-side execution resolution та вибір у формі агента заблоковані. OpenClaw залишається `Unsupported`. Hermes/OpenClaw health PoC не прирівнюється до execution proof. Точна матриця можливостей, PoC evidence та відомі gaps наведені в [Agent Runtime Adapters](docs/architecture/agent-runtime-adapters.md).
+Stage 5.1 реалізовано частково. Native Worker залишається production-like шляхом виконання. n8n за замовчуванням заблокований, включно з legacy Healthy connections. Для конкретного owner/connection доступний persisted Admin-допуск після серверної перевірки published JWT workflow проти embedded шаблону; він повторно перевіряється перед dispatch і відкликається через owner-scoped API. `Experimental=true` та `SupportsIdempotency=false` зберігаються: PostgreSQL durable admission захищає шлях через Integrations, але не робить stock webhook exactly-once. Hermes лишається Experimental без execution PoC; OpenClaw — Unsupported. Поточний [runbook контрольованого допуску](docs/architecture/agent-runtime-adapters.md#контрольований-допуск-n8n--22-листопада-2026) і [acceptance evidence](docs/verification/stage-5.1-acceptance.md) відокремлюють ізольовані тести від standard-stack/browser readiness.
 
 ## Навігація за компонентами
 

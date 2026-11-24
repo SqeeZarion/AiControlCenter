@@ -20,6 +20,6 @@ flowchart LR
 
 `AiControlCenter.Integrations.Domain` містить `ProviderConnection` та одноразовий OAuth state. Credentials ніколи не повертаються через DTO.
 
-Stage 5.1 не прирівнює liveness до готовності виконання: n8n має перевірений deterministic webhook без доведеної upstream deduplication, Hermes — лише live health/capability PoC без LLM provider. Обидва `Experimental`, `Verified=false` і не проходять server-side execution resolution. OpenClaw залишається fail-closed `Unsupported` до реалізації офіційного Gateway protocol. Поточні обмеження та operational runbook описані в [Agent Runtime Adapters](../../../docs/architecture/agent-runtime-adapters.md).
+Stage 5.1 не прирівнює liveness до готовності виконання. n8n default-deny; лише конкретний owner/connection може отримати persisted Admin-допуск після read-only inspection published JWT workflow. Зміни configuration/credentials/published version вимагають нового підтвердження; перед dispatch grant перевіряється повторно під PostgreSQL lock, а durable admission комітиться до HTTP. `Experimental=true` і `SupportsIdempotency=false` залишаються. Hermes має лише health/capability PoC, а OpenClaw — fail-closed Unsupported. [Grant/revoke runbook та race boundary](../../../docs/architecture/agent-runtime-adapters.md#контрольований-допуск-n8n--22-листопада-2026) описують точні межі, без exactly-once чи production-readiness тверджень.
 
 [Межі сервісів](../../../docs/architecture/service-boundaries.md)

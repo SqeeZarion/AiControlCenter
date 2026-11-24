@@ -33,7 +33,14 @@
         </p>
         <p>
           @if (runtime.capabilities.experimental) {
-            <strong>Experimental · виконання заблоковано</strong><br />
+            <strong
+              >Experimental ·
+              {{
+                runtime.capabilities.controlledExecutionEnabled
+                  ? 'контрольований допуск'
+                  : 'виконання заблоковано'
+              }}</strong
+            ><br />
           }
           Verified: {{ runtime.capabilities.verifiedContract }} ·
           {{ runtime.capabilities.contractVersion }}

@@ -44,6 +44,7 @@ public sealed class AgentRuntimeConnection
     public string? ProtectedSecret { get; private set; }
     public string? SecretFingerprint { get; private set; }
     public int SecretVersion { get; private set; }
+    public int ConfigurationRevision { get; private set; } = 1;
     public string ConfigurationJson { get; private set; } = "{}";
     public AgentRuntimeConnectionStatus Status { get; private set; }
     public DateTimeOffset? LastHealthCheckAt { get; private set; }
@@ -74,6 +75,11 @@ public sealed class AgentRuntimeConnection
         string? protectedSecret, string? secretFingerprint, DateTimeOffset now)
     {
         if (Status == AgentRuntimeConnectionStatus.Revoked) throw new InvalidOperationException("Connection is revoked.");
+        // Monotonic revision prevents changing A -> B -> A from resurrecting an old approval.
+        if (!string.Equals(Endpoint, endpoint?.Trim(), StringComparison.Ordinal)
+            || !string.Equals(ConfigurationJson, configurationJson?.Trim(), StringComparison.Ordinal)
+            || protectedSecret is not null)
+            ConfigurationRevision = checked(ConfigurationRevision + 1);
         DisplayName = Require(displayName, DisplayNameMaxLength, nameof(displayName));
         Endpoint = Require(endpoint, EndpointMaxLength, nameof(endpoint));
         ConfigurationJson = Require(configurationJson, ConfigurationMaxLength, nameof(configurationJson));

@@ -18,6 +18,7 @@ internal sealed class AgentRuntimeConnectionConfiguration : IEntityTypeConfigura
         builder.Property(x => x.ProtectedSecret).HasColumnName("protected_secret").HasMaxLength(16_384);
         builder.Property(x => x.SecretFingerprint).HasColumnName("secret_fingerprint").HasMaxLength(80);
         builder.Property(x => x.SecretVersion).HasColumnName("secret_version");
+        builder.Property(x => x.ConfigurationRevision).HasColumnName("configuration_revision").HasDefaultValue(1);
         builder.Property(x => x.ConfigurationJson).HasColumnName("configuration_json").HasColumnType("jsonb");
         builder.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(32);
         builder.Property(x => x.LastHealthCheckAt).HasColumnName("last_health_check_at");

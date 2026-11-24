@@ -132,6 +132,7 @@ export class AgentFormComponent implements OnInit {
   runtimeSelectable(runtimeType: AgentRuntimeKind): boolean {
     if (runtimeType === 'NativeOpenAI') return true;
     const runtime = this.runtimeCatalog().find((item) => item.runtimeType === runtimeType);
+    if (runtimeType === 'N8n' && runtime?.status !== 'Healthy') return false;
     return (
       runtime?.status !== 'Unsupported' &&
       runtime?.capabilities.configured === true &&

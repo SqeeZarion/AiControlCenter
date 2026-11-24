@@ -52,7 +52,8 @@ public sealed class AgentRuntimeConnectionService(
                 : dtos.Any(x => x.Status == AgentRuntimeConnectionStatus.Degraded)
                     ? AgentRuntimeConnectionStatus.Degraded
                     : dtos[0].Status;
-            var representative = dtos.OrderByDescending(x => x.LastHealthCheckAt).First();
+            var representative = dtos.OrderByDescending(x => x.Status == AgentRuntimeConnectionStatus.Healthy)
+                .ThenByDescending(x => x.LastHealthCheckAt).First();
             result.Add(new(runtime, runtime.ToString(), aggregateStatus, runtimeItems.Length, healthy,
                 representative.Capabilities, representative.LastHealthCheckAt,
                 representative.LastSafeError ?? representative.Capabilities.SafeReason));
@@ -127,10 +128,16 @@ public sealed class AgentRuntimeConnectionService(
             throw new InvalidOperationException(
                 "Runtime endpoint no longer satisfies the deployment allowlist policy.");
         }
-        if (connection.RuntimeType != expectedRuntime || connection.Status != AgentRuntimeConnectionStatus.Healthy)
+        if (connection.RuntimeType != expectedRuntime
+            || expectedRuntime != AgentRuntimeKind.N8n && connection.Status != AgentRuntimeConnectionStatus.Healthy)
             throw new InvalidOperationException("Runtime connection is not active for this owner and runtime.");
         var adapter = Adapter(expectedRuntime);
         var capabilities = await adapter.GetCapabilitiesAsync(connection, Unprotect(connection), cancellationToken);
+        if (expectedRuntime == AgentRuntimeKind.N8n && !capabilities.ControlledExecutionEnabled)
+            throw new N8nExecutionControlException(capabilities.SafeReason,
+                "n8n controlled execution is disabled or requires configuration verification.");
+        if (connection.Status != AgentRuntimeConnectionStatus.Healthy)
+            throw new InvalidOperationException("Runtime connection is not active for this owner and runtime.");
         if (!capabilities.Configured || !capabilities.VerifiedContract || !capabilities.SupportsStart)
             throw new InvalidOperationException("Runtime adapter is not configured with a verified execution contract.");
         return (connection, adapter, Unprotect(connection));
@@ -150,7 +157,7 @@ public sealed class AgentRuntimeConnectionService(
         var adapter = Adapter(connection.RuntimeType);
         var secret = Unprotect(connection);
         var capabilities = await adapter.GetCapabilitiesAsync(connection, secret, cancellationToken);
-        if (capabilities.Experimental)
+        if (capabilities.Experimental && !capabilities.ControlledExecutionEnabled)
         {
             var experimentalHealth = await adapter.GetHealthAsync(connection, secret, cancellationToken);
             connection.MarkHealth(experimentalHealth.Healthy ? AgentRuntimeConnectionStatus.Experimental
@@ -196,7 +203,8 @@ public sealed class AgentRuntimeConnectionService(
         }
         var capabilities = await Adapter(connection.RuntimeType).GetCapabilitiesAsync(connection,
             Unprotect(connection), cancellationToken);
-        var experimental = capabilities.Experimental && connection.Status == AgentRuntimeConnectionStatus.Healthy;
+        var experimental = capabilities.Experimental && !capabilities.ControlledExecutionEnabled
+            && connection.Status == AgentRuntimeConnectionStatus.Healthy;
         return new(connection.Id, connection.RuntimeType, connection.DisplayName,
             connection.Endpoint, connection.ConfigurationJson, connection.SecretFingerprint,
             experimental ? AgentRuntimeConnectionStatus.Experimental : connection.Status, capabilities,

@@ -48,15 +48,21 @@ The secret is write-only in both products. n8n encrypts the JWT Auth credential 
 key ring. Production webhook URLs contain no secret. n8n validates the HS256 signature through
 its official JWT credential path instead of comparing a raw bearer secret.
 
-## Experimental only — production blocker
+## Experimental, default deny and controlled admission
 
 The stock webhook contract does not provide durable pre-execution deduplication. Two
 concurrent requests with the same key produced two real upstream executions (`8`, `9`).
-The adapter therefore advertises `Experimental=true`, `VerifiedContract=false` and
-`SupportsIdempotency=false`; normal AiControlCenter execution resolution is blocked.
+By default the adapter advertises `Experimental=true`, `VerifiedContract=false` and
+`SupportsIdempotency=false`; legacy Healthy connections are also blocked.
 Integrations now has a PostgreSQL durable admission decorator before HTTP dispatch, keyed by
 owner, connection and idempotency key, with content-hash conflict detection and persisted result
-replay. The normal execution gate remains closed while this foundation is reviewed. See
+replay. A specific owner/connection can now receive an Admin-approved, persisted controlled
+grant only after server-side inspection of the active published JWT workflow against the embedded
+template. The inspection API key is deployment-controlled, read-only (`workflow:read`) and separate
+from the write-only JWT signing secret. Health or a claimed version cannot issue a grant.
+`Experimental=true` and `SupportsIdempotency=false` remain; only the approved connection may report
+`VerifiedContract=true`/`ControlledExecutionEnabled=true`. See the
+[grant/revoke runbook and dispatch race boundary](../../docs/architecture/agent-runtime-adapters.md#контрольований-допуск-n8n--22-листопада-2026) and
 [durable admission](../../docs/architecture/agent-runtime-adapters.md#durable-admission-до-n8n-http-dispatch--20-листопада-2026).
 Never enable retry/fallback/Resume for an ambiguous outcome. Keep admission tombstones: they
 are not leases and cannot be automatically expired/reclaimed. This is not exactly-once.

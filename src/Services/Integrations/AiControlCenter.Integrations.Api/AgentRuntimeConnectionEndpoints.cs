@@ -9,6 +9,7 @@ public sealed record CreateAgentRuntimeConnectionRequest(AgentRuntimeKind Runtim
     string DisplayName, string Endpoint, string? Secret, string ConfigurationJson);
 public sealed record UpdateAgentRuntimeConnectionRequest(string DisplayName, string Endpoint,
     string? Secret, string ConfigurationJson, uint Version);
+public sealed record SetN8nExecutionPermissionRequest(bool Enabled, uint Version);
 
 public static class AgentRuntimeConnectionEndpoints
 {
@@ -35,6 +36,11 @@ public static class AgentRuntimeConnectionEndpoints
         group.MapPost("/{id:guid}/validate", async (Guid id, HttpContext context,
             AgentRuntimeConnectionService service, CancellationToken token) => Results.Ok(
                 await service.ValidateAsync(UserId(context), id, token)));
+        group.MapPut("/{id:guid}/n8n-execution", async (Guid id,
+            SetN8nExecutionPermissionRequest request, HttpContext context,
+            IN8nExecutionControl control, CancellationToken token) => Results.Ok(
+                await control.SetAsync(UserId(context), id, request.Version, request.Enabled, token)))
+            .RequireAuthorization(SecurityPolicyNames.AdminOnly);
         group.MapDelete("/{id:guid}", async (Guid id, HttpContext context,
             AgentRuntimeConnectionService service, CancellationToken token) =>
         {

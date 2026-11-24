@@ -32,6 +32,8 @@ internal static class Program
                     ["AgentRuntimes:AllowedHosts:0"] = "n8n",
                 }).Build());
             services.AddDbContext<IntegrationsDbContext>(options => options.AddInterceptors(new ClaimObserver()));
+            // Component/crash probe isolates admission, not authorization. No production bypass flag.
+            services.AddScoped<IN8nExecutionControl, AdmissionComponentControl>();
             services.AddHttpClient("agent-runtime").AddHttpMessageHandler(() => new BarrierHandler(command.Mode));
             await using var provider = services.BuildServiceProvider(validateScopes: true);
             await using var scope = provider.CreateAsyncScope();
@@ -66,6 +68,16 @@ internal static class Program
 
     private sealed record ProbeCommand(string Database, Guid ConnectionId, string Secret,
         AgentRuntimeStartRequest Request, string Mode);
+
+    private sealed class AdmissionComponentControl : IN8nExecutionControl
+    {
+        public Task<N8nExecutionAccess> GetAsync(AgentRuntimeConnection connection, CancellationToken token) =>
+            Task.FromResult(new N8nExecutionAccess(false, "component_fixture"));
+        public Task<N8nExecutionAccess> SetAsync(Guid owner, Guid connection, uint version, bool enabled, CancellationToken token) =>
+            throw new NotSupportedException();
+        public Task<AgentRuntimeStartResult> DispatchAsync(AgentRuntimeConnection connection,
+            Func<CancellationToken, Task<AgentRuntimeStartResult>> dispatch, CancellationToken token) => dispatch(token);
+    }
 
     private sealed class ClaimObserver : DbCommandInterceptor
     {

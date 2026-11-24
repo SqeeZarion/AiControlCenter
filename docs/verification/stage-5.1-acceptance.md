@@ -1,5 +1,87 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## P2 corrective — inspection body deadline — 2026-11-25
+
+Branch `feature/stage-5.1-runtime-adapters`, HEAD `5288b223011805524877b9c62430a2664aa300ba`; початково **26 modified / 8 untracked / 0 staged**. Це вузький фікс deadline, не повторна реалізація grant/revoke або durable admission. **Stage 5.1 partially completed.**
+
+- `N8nWorkflowVerifier.VerifyAsync` створює один linked CTS з незмінним **10-секундним** бюджетом на весь inspection; цей token проходить через HTTP send, отримання stream і всі reads. Немає поновлення таймера на chunks чи збільшення бюджету. Header-only `HttpClient.Timeout` замінено цим спільним deadline, а не додатковим довшим timeout.
+- Внутрішнє вичерпання часу → `N8nExecutionControlException`, safe code `n8n_workflow_inspection_timeout`. Caller cancellation зберігає `OperationCanceledException` і не маркується внутрішнім timeout. Наявні `using`/`await using` звільняють response/stream, DbContext і transaction; логіка `SetAsync`, grant/revoke, schema та admission не змінювалася.
+- Новий `N8nWorkflowInspectionDeadlineTests` використовує справжній loopback Kestrel на випадковому порту, production verifier/control DI і disposable PostgreSQL. Fixture надсилає headers та початок body й утримує відповідь barrier-ом. Test-only stream observer сигналізує фактичний початок client body read і disposal, не підміняючи HTTP або execution control. Серверна конфігурація ізольована від application appsettings/endpoints; первісний harness bind failure до inspection не зараховано як RED.
+- **RED на старому compiled production-коді:** два timeout cases (grant існує / grant відсутній) очікували `N8nExecutionControlException`, але отримали `System.TimeoutException` від 25-секундного test watchdog. Watchdog лише припиняв await, не скасовував inspection (`CancellationToken.None`); fixture звільнявся тільки в cleanup. Caller-cancellation case очікував `OperationCanceledException`, але отримував загальну `N8nExecutionControlException`. Результат: **0/3 passed, 3 failed**.
+- **GREEN окремого нового regression:** **3/3 passed**. Внутрішній timeout повернув точний safe code; persisted grant snapshot не змінився, новий grant не створено. Response/content stream disposal підтверджено сигналами. З **окремого scope/DbContext/transaction** revoke успішно завершився в межах 5-секундного test watchdog, поки `Release` і `HandlerFinished` fixture лишалися незавершеними. Це доказ звільнення PostgreSQL lock, а не лише правильного error mapping. Webhook calls=0, admission rows=0. Caller-cancellation case також звільнив lock і не змінив grant.
+- Нова Release solution build: **0 warnings / 0 errors**. Scoped formatter verify двох C# файлів пройшов. Новий спільний focused deadline/control/admission/E2E/crash прогін: **34/34 passed, skipped 0**, exit code 0, 4.42 хв. Новий regression повторно пройшов у цьому наборі. Обидва forced-process-crash cases зберегли `Ambiguous` без dispatch: до HTTP **0 → 0**, після прийняття **1 → 1**.
+- Свіжий E2E зі штатним grant: Run `e9f99204-a6b6-4e94-811f-97ce0284cdd2`, ExternalExecution `fae6c2a6-6627-a15a-aa65-937aba7c7df2`, upstream n8n ID `1` — Succeeded; logical repeat і revoke з queued barrier залишили **1 → 1** executions, історія незмінна. Це production entry points на Kestrel з disposable PostgreSQL/RabbitMQ/n8n, не deployment усіх application images у Compose.
+- Повні backend та Angular suites цього вузького фіксу не повторювалися; попередні 585/585 backend і 152/152 Angular не є новими результатами. Історичний перший RabbitMQ timeout із недоведеною причиною нижче не приховується.
+
+Команди нової перевірки:
+
+```powershell
+dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-restore --filter "FullyQualifiedName~N8nWorkflowInspectionDeadlineTests" --logger "console;verbosity=detailed" --maxcpucount:1 --verbosity quiet
+dotnet build AiControlCenter.sln --configuration Release --no-restore --maxcpucount:1 --verbosity quiet
+dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-build --filter "FullyQualifiedName~N8nWorkflowInspectionDeadlineTests|FullyQualifiedName~N8nExecutionControlTests|FullyQualifiedName~N8nGatewayWorkerE2eTests|FullyQualifiedName~N8nDurableAdmissionTests|FullyQualifiedName~N8nRealExecutionAdmissionTests" --logger "console;verbosity=detailed" --maxcpucount:1
+git diff --check
+```
+
+TOCTOU між inspection GET і webhook POST залишається окремим зовнішнім обмеженням: цей deadline не блокує републікацію в n8n й не прив'язує POST атомарно до inspected version. Основний stack/DB/volumes/credentials, ручні Runs, модельні API, Hermes/OpenClaw/callbacks не використовувалися. Staging/commit/push/PR/merge не виконувалися.
+
+## Штатний контрольований допуск n8n — 2026-11-22
+
+Baseline HEAD: `5288b223011805524877b9c62430a2664aa300ba`; branch `feature/stage-5.1-runtime-adapters`; початкове робоче дерево чисте. **Stage 5.1 partially completed.** Це нова перевірка штатного дозволу, не переіменування попереднього E2E з test-only capability decorator.
+
+### Реалізація та межі
+
+- Default deny включає legacy Healthy connections. Новий `PUT /api/integrations/v1/agent-runtimes/{id}/n8n-execution` захищено штатними JWT policies `AnyPlatformUser AND PasswordChanged AND AdminOnly`. Область — власні connections authenticated Admin; owner не приймається з body. Non-Admin → 403, foreign Admin → 404.
+- `20261122162957_AddN8nExecutionGrants` додає retained owner/connection grant і монотонний `configuration_revision`; не видає жодного дозволу старим connections. Grant зберігає hash конфігурації/credentials revision, перевіреної published definition та published version ID. A → B → A не відновлює попереднє схвалення. FK Restrict, без cascade/TTL. Попередні migrations не змінені.
+- Штатний verifier виконує лише read-only n8n API GET із окремим operator-provisioned `workflow:read` key. Порівнює active published nodes/credentials/connections/settings з embedded byte-defined JWT workflow; health, draft або введена версія доказом не є. Ключ не повертається користувачу. Порожній deployment allowlist означає блокування; у стандартному stack нічого не ввімкнено.
+- Перед dispatch grant/configuration і published workflow перевіряються повторно під PostgreSQL connection-row `FOR NO KEY UPDATE`. Durable admission комітиться незалежно **до HTTP**. Revoke та редагування серіалізуються row lock: committed revoke до отримання lock забороняє новий dispatch; уже допущений під lock запит може завершитися до ефективного revoke. Успішний revoke не скасовує його. Lock timeout не зараховується як успішне відкликання. Детальний [runbook і race boundary](../architecture/agent-runtime-adapters.md#контрольований-допуск-n8n--22-листопада-2026).
+- `Experimental=true` та `SupportsIdempotency=false` зберігаються. Verified/ControlledExecutionEnabled — тільки per-connection серверний стан. Це не exactly-once чи production readiness. Unknown post-boundary errors залишаються Ambiguous; retry/fallback/Resume не додаються. Hermes/OpenClaw/callbacks і Native Worker production-код не змінені.
+
+### Новий ізольований E2E без gate bypass
+
+`AdminScopedGrantRevocationAndQueuedWorkerKeepOneJwtAuthenticatedN8nExecution` використовує production entry points на Kestrel, YARP, Identity login/password-change, реальні PostgreSQL/RabbitMQ та pinned n8n 2.47.5 з незмінним JWT workflow. Integrations control/admission/adapter/authorization **не підмінені**. Лише DNS bridge від тестового service name до випадкового loopback port контейнера залишається тестовою мережевою адаптацією. Synthetic n8n read-only API key provisioned тільки в disposable n8n fixture; це не host credential. Inspection GET не створює workflow execution. Main `.env`, DB, credentials, volumes і Compose не використовуються.
+
+| Сценарій / об'єкт      | Фактичний результат фінального focused-прогону                                                                                                                                                                                                             |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| EF upgrade             | Попередня Integrations schema → `20261119224454_AddN8nDispatchAdmissions` → `20261122162957_AddN8nExecutionGrants`; обидва записи в EF history; pending changes 0                                                                                          |
+| До grant               | Connection Experimental / Verified=false; agent creation відхилено; n8n executions **0**                                                                                                                                                                   |
+| Scope                  | Developer grant 403; Admin іншого owner grant 404                                                                                                                                                                                                          |
+| Після grant            | Штатний PUT/inspection/validate; справжній restart Integrations host на тих самих endpoints зберіг дозвіл; інший connection лишився заблокованим і через API                                                                                               |
+| Успішний Run           | `3618984d-b93a-47c1-aaf0-3593a30f7060` — Succeeded                                                                                                                                                                                                         |
+| Step                   | `e40190a5-84f9-4e60-a92b-b08e8199c0f7` — Succeeded, completion timestamp                                                                                                                                                                                   |
+| ExternalExecution      | `009e6837-2130-6b58-84da-d7b0aa6dd0d9` — Succeeded / TransportAccepted                                                                                                                                                                                     |
+| Upstream               | n8n ID **1**, success; ID і `n8n deterministic execution 1 completed` збігаються в Run, ExternalExecution та Completed admission                                                                                                                           |
+| Логічний повтор        | Worker PostConsume для envelopes `5ce5b428-def2-4ec8-b391-542e329abcaa` і `84be0000-d4b5-1d23-1bab-08df48b9d235`; той самий logical job; n8n **1 → 1** усіх статусів                                                                                       |
+| Queued під час revoke  | Run `49155bb8-2d6c-44de-96b1-f06983cc8c49`: PreConsume barrier утримує реальне RabbitMQ-завдання до production consumer; committed revoke, потім release → Failed, без upstream ID, typed `n8n_execution_disabled_or_configuration_changed`; n8n **1 → 1** |
+| Новий Run після revoke | `ba34c48c-c94a-414c-bb96-325a04a48c69` → Failed без другого execution; успішна історія та admission незмінні                                                                                                                                               |
+| Немає нової migration  | Production Integrations gRPC Start на попередній schema повертає `Failed / NotStarted / n8n_execution_store_unavailable`; n8n лишається 1; нова migration знову застосовується тільки в disposable DB                                                      |
+
+Логічний повтор — тестове повторне надсилання, **не AMQP nack/requeue**. Barrier є synchronization до фактичного consumer, не sleep. Persisted ExternalExecution може містити попередній `DispatchStarted` як orchestration intent; для заблокованих Runs немає TransportAccepted/upstream ID, а safe code і n8n storage доводять відсутність webhook execution. Terminal успішний Run/revision/result і його ExternalExecution/admission не переписуються.
+
+### Нові регресії та verification
+
+Focused `N8nGatewayWorkerE2eTests|N8nExecutionControlTests|N8nDurableAdmissionTests|N8nRealExecutionAdmissionTests`: **31/31 passed**, skipped 0. Це новий прогін поточного коду. Він охоплює configuration/credential changes, A→B→A, published drift/draft-only/no-JWT/extra nodes, grant restart, missing grant migration/admission table, недоступну БД, невідомий post-dispatch exception, дедуплікацію та обидва process-crash cases. Окремий lock regression спостерігає `pg_stat_activity.wait_event_type='Lock'`, перш ніж відпустити dispatch barrier: revoke справді очікує, а наступний dispatch блокується.
+
+RED → GREEN: недоступна БД спочатку повертала EF-wrapped InvalidOperationException; mapping тепер розпізнає вкладений DbException і повертає typed fail-closed без callback. Додатково production gRPC composition покриває missing-column failure ще під час Resolve, до входу в adapter. Неочікувана помилка після можливої межі dispatch не може бути перекласифікована на безпечний FailedPrecondition.
+
+- Release solution build: **0 warnings / 0 errors**.
+- Повний Angular suite: **152/152**, 23 files; production build passed.
+- EF pending-model checks Identity, ControlPlane, Orchestrator, Integrations: **none**; нова migration застосована лише у fixture DB.
+- Scoped formatter verify та Prettier пройдені; `git diff --check` clean, conflict markers / secret-pattern matches / generated-artifact candidates: **0** для всіх tracked/untracked кандидатів. Це автоматизований scan, не гарантія виявлення довільного секрету.
+- Перший full backend прогін: **584 passed / 1 failed / skipped 0**, єдиний timeout — незмінений `WorkerRabbitMqTransportTests.ProductionRabbitTransportCoversSuccessDuplicateRetryAndFault` (очікування першого native terminal result). Окремий новий прогін цього тесту: **1/1 passed**. Причина timeout не доведена; його код/timeout не змінено, результат не приховується. Повторний повний suite без паралельного focused/Angular навантаження: **585/585 passed, skipped 0**, exit code 0. Breakdown: Architecture 3, Gateway 26, Services 182, BuildingBlocks 25, Identity 15, ControlPlane 31, Orchestrator 29, Integrations 274.
+
+Команди нового проходу:
+
+```powershell
+dotnet build AiControlCenter.sln --configuration Release --no-restore --maxcpucount:1 --verbosity quiet
+dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-build --filter "FullyQualifiedName~N8nGatewayWorkerE2eTests|FullyQualifiedName~N8nExecutionControlTests|FullyQualifiedName~N8nDurableAdmissionTests|FullyQualifiedName~N8nRealExecutionAdmissionTests" --logger "console;verbosity=detailed" --maxcpucount:1
+dotnet test AiControlCenter.sln --configuration Release --no-build --maxcpucount:1 --logger "console;verbosity=minimal"
+npm.cmd test --prefix frontend/ai-control-center-angular -- --watch=false
+npm.cmd run build --prefix frontend/ai-control-center-angular -- --configuration production
+git diff --check
+```
+
+Це локальна автоматизована перевірка, не standard-stack/browser rollout. Жодних Copilot/OpenAI/інших model APIs, ручних Runs, Resume, device flow, staging, commit, push, PR чи merge. Нижні admission/crash fixtures тепер явно ізолюють admission через test-only pass-through authorization; вони **не** є доказом grant, на відміну від нового unmodified-control Gateway E2E.
+
 ## Isolated Gateway → RabbitMQ → Worker → n8n E2E — 2026-11-22
 
 Baseline: `092f5b664e093bf0ce2ae75f0301225f961a5c51`, branch `feature/stage-5.1-runtime-adapters`, clean working tree. **PASS for this isolated E2E scope; Stage 5.1 remains partially completed.** This does not enable normal n8n dispatch or claim exactly-once execution/production readiness.
