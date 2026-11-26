@@ -1,5 +1,16 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## Ізольоване Compose deployment verification — 2026-11-26 — PASS
+
+Compose project `aicc-img-2ff266f2d6` запустив реальні application images, зібрані з HEAD `dfb765d6d3ddc095cbb9487d9dc3d3af31e0a4b6`, а не Kestrel test host. Image IDs запущених контейнерів звірено зі зібраними образами. n8n pinned `2.47.5`; усі 10 runtime-сервісів були `healthy`, усі 7 migration/init/baseline jobs завершилися з кодом `0`.
+
+- Перевірено саме оновлення попередньої Integrations schema: спочатку `20261119224454_AddN8nDispatchAdmissions` без grants-таблиці, потім штатний Compose мігратор застосував `20261122162957_AddN8nExecutionGrants`. Обидва стани підтверджено через `__EFMigrationsHistory`, не через створення готової latest-схеми.
+- Через штатний API Gateway із синтетичним Admin, реальні RabbitMQ/Worker та JWT workflow підтверджено **0 → 1 → 1** executions у сховищі самого n8n, за всіма статусами: без допуску вибір connection відхилено й executions **0**; після схвалення власного connection — **1**; після revoke нове виконання заблоковано навіть через збереженого агента, executions лишилися **1** із тим самим upstream ID. Успішна історія незмінна.
+- Успішний Run `928262ee-f30b-4e76-b40c-453eab79ead7`, ExternalExecution `6c919841-254c-285d-ab83-3ae7a5706b85`, upstream n8n execution `1`: `Run`, `Step` і `ExternalExecution` — `Succeeded`; результат `n8n deterministic execution 1 completed` збережено. Негативна спроба після revoke завершилася `Failed` без upstream ID.
+- Стек використовував лише окремі тестові контейнери, мережі, volumes і секрети. Після перевірки зупинено тільки цей project; volumes збережено, основний stack не змінено. Model APIs не викликалися.
+
+**Stage 5.1 partially completed.** Цей PASS не змінює задокументоване TOCTOU-обмеження між inspection GET і webhook POST, не доводить exactly-once чи production readiness та не означає активацію n8n в основному стеку.
+
 ## P2 corrective — inspection body deadline — 2026-11-25
 
 Branch `feature/stage-5.1-runtime-adapters`, HEAD `5288b223011805524877b9c62430a2664aa300ba`; початково **26 modified / 8 untracked / 0 staged**. Це вузький фікс deadline, не повторна реалізація grant/revoke або durable admission. **Stage 5.1 partially completed.**
