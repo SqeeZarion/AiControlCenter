@@ -1,5 +1,23 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## PASS — Hermes v0.23.1 fixed-response execution PoC — 2026-11-27
+
+Ізольований project `aicc-hermes-local-bf0bc73633` використовував справжній Hermes **v0.23.1**, upstream commit `3b421578588243f920886e6fe79a6faa87ea026e`, та офіційний image `nousresearch/hermes-agent@sha256:276d44685c65c0cb2a25f190b63c65c8906f9dc76486fb1c05ae71b5826bda08`. Версію й commit підтверджено metadata самого runtime. Локальний backend повертав фіксовану відповідь; Hermes HTTP server не підмінявся fixture. Контейнери працювали в окремій internal network без виходу до інтернету, лише із синтетичними credentials, без основних даних, домашнього каталогу чи Docker socket. Зовнішні модельні API не викликалися.
+
+Pinned upstream-контракт: [Runs API](https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/gateway/platforms/api_server_runs.py), [custom-provider resolver](https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/hermes_cli/runtime_provider_backends.py) та [API Server configuration](https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/gateway/config_env.py). Використано штатний route `model.provider=custom`, `model.base_url=http://local-backend:9000/v1`, `model.api_mode=chat_completions`, із синтетичним `model.api_key`; API Server захищено синтетичним `API_SERVER_KEY`. Значення credentials не публікуються.
+
+| Перевірка | Фактичний результат |
+| --- | --- |
+| Runs API без авторизації | **401** |
+| `GET /v1/health` і `GET /v1/capabilities` | **200 / 200**, healthy; start/status/stop advertised |
+| Один `POST /v1/runs` | **202**, `started`, upstream ID отримано |
+| `GET /v1/runs/{run_id}` polling | **200**, `running → completed` |
+| Локальний backend | **1 completion POST + 1 catalog GET**; tools — **0** |
+
+Upstream Run **`run_1b35db23b1aa488d8447037be7ec7b91`** повернув **`HERMES_LOCAL_BACKEND_OK`**. Той самий єдиний Run пройшов через production `HermesAgentRuntimeAdapter` у зовнішньому harness: **Submitted → Running → Succeeded**. Barrier утримував відповідь backend і підтвердив стан **Running до її повернення**. Backend зафіксував один `POST /v1/chat/completions` для `fixture-hermes-no-ai` та один `GET /v1/models`; додаткового Run або completion не було. Початкова host-probe не дійшла до створення Run через internal-network routing; успішний controller працював усередині цієї мережі.
+
+**Межі:** `stop` лише заявлений у capabilities; endpoint зупинки Run **не тестувався**. Це component execution PoC production adapter із реальним Hermes, **не Gateway/Worker E2E**, не перевірка реальної LLM чи зовнішнього модельного провайдера і не production-readiness acceptance. **Verified=false** (`VerifiedContract=false`), **Experimental=true**, `ControlledExecutionEnabled=false` та production gates не змінено; Hermes у штатному застосунку не активовано. Тестовий runtime зупинено, volumes збережено, основний стек не змінено. Цей запис документує попередній прогін: Docker, тести й Runs під час документування повторно не запускалися. Evidence JSON, абсолютні локальні шляхи та credentials до репозиторію не додаються. **Stage 5.1 partially completed.**
+
 ## PASS — async v2 Compose application images — 2026-11-27
 
 Ізольований Compose project `aicc-async-img-92b5c7bf01` запустив реальні application images, зібрані з commit `2a466b6dca6b2f43958d8f7d7fef896f7eb17f70`, а не Kestrel test host. Запущені image IDs та revision/source labels звірено зі зібраними образами. Використано pinned n8n **2.47.5**, committed async v2 workflow, штатні JWT, signer, callback і Admin approval без тестових обходів; workflow детермінований, без AI та зовнішніх дій.
