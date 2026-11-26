@@ -18,6 +18,9 @@ internal sealed class N8nWorkflowVerifier(IHttpClientFactory clients, IConfigura
     private const int MaximumBytes = 1_048_576;
     private static readonly byte[] Template = ReadTemplate();
     public static string ExpectedHash { get; } = ReadExpectedHash();
+    private static string AsyncHash { get; } = ReadAsyncHash();
+    public static string ExpectedHashFor(AgentRuntimeConnection connection) =>
+        N8nAsyncContract.IsAsync(connection) ? AsyncHash : ExpectedHash;
 
     public bool IsConfigured(AgentRuntimeConnection connection) => Deployment(connection) is not null;
 
@@ -40,8 +43,12 @@ internal sealed class N8nWorkflowVerifier(IHttpClientFactory clients, IConfigura
         endpointPolicy.Validate(connection.Endpoint);
         var deployment = Deployment(connection) ?? throw Error("n8n_verification_not_configured");
         using var config = JsonDocument.Parse(connection.ConfigurationJson);
-        if (!config.RootElement.TryGetProperty("contract", out var contract) || contract.GetString() != Contract
-            || !config.RootElement.TryGetProperty("webhookPath", out var path) || path.GetString() != WebhookPath
+        var asynchronous = N8nAsyncContract.IsAsync(connection);
+        var expectedContract = asynchronous ? N8nAsyncContract.Version : Contract;
+        var expectedPath = asynchronous ? N8nAsyncContract.WebhookPath : WebhookPath;
+        var workflowId = asynchronous ? N8nAsyncContract.WorkflowId : WorkflowId;
+        if (!config.RootElement.TryGetProperty("contract", out var contract) || contract.GetString() != expectedContract
+            || !config.RootElement.TryGetProperty("webhookPath", out var path) || path.GetString() != expectedPath
             || connection.ProtectedSecret is null)
             throw Error("n8n_workflow_configuration_rejected");
         // Bounded, operator-provisioned, read-only workflow:read key. Never log/read arbitrary connection paths.
@@ -60,7 +67,7 @@ internal sealed class N8nWorkflowVerifier(IHttpClientFactory clients, IConfigura
         // HttpClient.Timeout with ResponseHeadersRead would cover only the headers.
         client.Timeout = Timeout.InfiniteTimeSpan;
         using var request = new HttpRequestMessage(HttpMethod.Get,
-            connection.Endpoint.TrimEnd('/') + "/api/v1/workflows/" + WorkflowId);
+            connection.Endpoint.TrimEnd('/') + "/api/v1/workflows/" + workflowId);
         request.Headers.Add("X-N8N-API-KEY", key);
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         if (!response.IsSuccessStatusCode || response.Content.Headers.ContentEncoding.Count != 0
@@ -76,7 +83,7 @@ internal sealed class N8nWorkflowVerifier(IHttpClientFactory clients, IConfigura
         }
         using var document = JsonDocument.Parse(bounded.ToArray());
         var root = document.RootElement;
-        if (!root.TryGetProperty("id", out var id) || id.GetString() != WorkflowId
+        if (!root.TryGetProperty("id", out var id) || id.GetString() != workflowId
             || !root.TryGetProperty("active", out var active) || active.ValueKind != JsonValueKind.True
             || !root.TryGetProperty("activeVersion", out var published) || published.ValueKind != JsonValueKind.Object
             || !root.TryGetProperty("activeVersionId", out var version) || version.GetString() is not { Length: > 0 and <= 128 } versionId
@@ -84,7 +91,7 @@ internal sealed class N8nWorkflowVerifier(IHttpClientFactory clients, IConfigura
             throw Error("n8n_published_workflow_required");
         // Compare published code/nodes/credentials/connections, not draft nodes or a claimed version string.
         var hash = DefinitionHash(published, root.GetProperty("settings"));
-        if (hash != ExpectedHash) throw Error("n8n_workflow_definition_mismatch");
+        if (hash != ExpectedHashFor(connection)) throw Error("n8n_workflow_definition_mismatch");
         return (hash, versionId);
     }
 
@@ -106,6 +113,8 @@ internal sealed class N8nWorkflowVerifier(IHttpClientFactory clients, IConfigura
 
     private IConfigurationSection? Deployment(AgentRuntimeConnection connection)
     {
+        if (N8nAsyncContract.IsAsync(connection)
+            && !configuration.GetValue<bool>("AgentRuntimes:N8nAsync:Enabled")) return null;
         var matches = configuration.GetSection("AgentRuntimes:N8nVerification:Deployments").GetChildren()
             .Where(item => string.Equals(item["Endpoint"]?.TrimEnd('/'), connection.Endpoint.TrimEnd('/'), StringComparison.Ordinal))
             .Take(2).ToArray();
@@ -149,6 +158,12 @@ internal sealed class N8nWorkflowVerifier(IHttpClientFactory clients, IConfigura
     private static string ReadExpectedHash()
     {
         using var document = JsonDocument.Parse(Template);
+        return DefinitionHash(document.RootElement);
+    }
+    private static string ReadAsyncHash()
+    {
+        using var stream = typeof(N8nWorkflowVerifier).Assembly.GetManifestResourceStream("AiControlCenter.N8nWorkflow.async.v2.json")!;
+        using var document = JsonDocument.Parse(stream);
         return DefinitionHash(document.RootElement);
     }
     internal static N8nExecutionControlException Error(string code) => new(code,

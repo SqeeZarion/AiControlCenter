@@ -1,5 +1,190 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## P2 callback key normalization — 2026-11-26
+
+Початковий стан підтверджено: `feature/stage-5.1-runtime-adapters`, HEAD `50aee17cd8ae272b864efe4c369214d8454b87d9`, **25 modified / 19 untracked / 0 staged**, усі 44 попередні файли збережено. Scope цього проходу — лише BOM/line-ending normalization та її докази. **Stage 5.1 partially completed.**
+
+Спільне правило reader/signer: пропустити рівно один необов'язковий UTF-8 BOM лише в позиції 0, до видалення крайового whitespace. Явний однаковий code-point set: `U+0009–000D`, `0020`, `0085`, `00A0`, `1680`, `2000–200A`, `2028`, `2029`, `202F`, `205F`, `3000`. LF і CRLF обробляються однаково; попередні нормалізовані non-BOM key values збережено. Другий/interior BOM або BOM після leading whitespace не видаляється. Немає залежності від `.NET Trim()` / JavaScript `trim()`. Raw input bounded до 4096 UTF-8 bytes; мінімум **32 bytes перевіряється після нормалізації**. Формат HMAC, timestamp/raw-body bytes та вибір persisted reference/version не змінені.
+
+### RED → GREEN на реальному n8n
+
+`N8nGatewayWorkerE2eTests.BomKeyFileAllowsOneSignedWorkflowCallback` створює синтетичний callback key file з `EF BB BF` і CRLF, потім запускає один deterministic async workflow через штатні Gateway/Identity JWT → RabbitMQ → Worker → Integrations admission/grant → pinned n8n **2.47.5**. Relay лише утримує й пересилає оригінальний body/signature та фіксує safe HTTP status; HMAC і авторизація не підміняються.
+
+- **RED до production fix:** **0/1 passed / 1 failed**, exit 1. Саме assertion **Expected 202 / Actual 401**, не timeout/startup failure. Run `d754ba50-440c-4f5a-911a-aac07b4f9294`, ExternalExecution `4ea7418f-abb9-9f58-b835-ad9eab9240dc`, реальний upstream **1**, count усіх статусів **1**. Dispatch відбувся; Run лишився Running, execution Submitted, receipts **0**, валідний callback від workflow отримав **401**.
+- **Перший GREEN:** новий regression + compatibility check — **2/2 passed**, skipped 0, exit 0. BOM callback **202**; Run `530ff317-ecbe-4389-b9c6-92989db10a97`, ExternalExecution `f4322bfd-6a0c-ef52-af6a-bf2006a68c2a`, upstream **1**; Run/Step/ExternalExecution **Succeeded**, рівно **1 receipt / 1 applied result / 1 upstream execution** усіх статусів. У цьому BOM case немає replay або другого dispatch.
+
+`WorkflowSignerMatchesKeyRingForBomLineEndingsAndRejectsEmptyMaterial` виконує **точний Code node із workflow** під Node усередині pinned n8n container та порівнює HMAC із production `N8nCallbackKeyRing`. Це component interoperability check, не додатковий workflow execution. Перевіряє 10 valid variants: plain/LF/CRLF, BOM із кожним ending, legacy edge whitespace, interior/second/noninitial BOM; і 4 rejection cases: empty, BOM-only, line-endings-only, 31 bytes після BOM removal. Окремі assertions задають очікувані key bytes, щоб спільна помилка двох normalizers не змінила legacy key непомітно. Invalid keys не створюють persisted execution/binding/receipt; ця compatibility fixture не dispatch-ить workflow.
+
+### Scope файлів і межі перевірки
+
+Правки лише в шести файлах (п'ять уже були в async v2 candidate, один новий):
+
+```text
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Api/N8nCallbackKeyRing.cs
+docker/n8n/workflows/aicontrolcenter-n8n-async-v2.json
+tests/Integration/AiControlCenter.Services.IntegrationTests/N8nAsyncGatewayWorkerTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/N8nCallbackKeyEncodingTests.cs
+docs/architecture/n8n-async-v2.md
+docs/verification/stage-5.1-acceptance.md
+```
+
+Hash comparison підтвердив **39/44 початкові файли byte-for-byte незмінними**; змінилися тільки п'ять перелічених вище початкових файлів і додано encoding test. Sync v1 workflow також має порожній diff; migrations, grants, admission і persisted key selection не змінено. Production v2 лишається disabled by default. Лише disposable local fixtures із синтетичними secrets; основний stack/DB/credentials/volumes, model APIs, ручні Runs, staging/commit/push/PR/merge не використовувалися. **Kestrel/Testcontainers + реальний n8n не є Compose smoke зі зібраними application images**. TOCTOU inspection GET → webhook POST та відсутність exactly-once гарантії не змінені. Оновлений v2 template природно має інший definition hash; штатна політика повторного схвалення не послаблена, grants автоматично не змінюються.
+
+### Фінальний новий прогін цього P2
+
+- Focused backend: **83/83 passed**, skipped 0, exit 0, **5.63 min**. Включає обидва нові encoding cases з остаточними expected-key-byte assertions, усі сім попередніх corrective cases, sync/async E2E, admission/control/deadline, Worker/Orchestrator і populated upgrade. Попередні 81/81 не підставлялися замість цього прогону.
+- Фінальний BOM E2E: callback **202**; Run `55176008-ea2d-40c3-ba6a-ed5a712227da`, ExternalExecution `fa4559c5-9b80-0d5f-806d-5294ff1d96c1`, upstream **1**. **Succeeded / Succeeded / Succeeded**, рівно **1 durable receipt / 1 applied result / 1 upstream execution** усіх статусів. Raw keys/signatures/payload не виводилися.
+- Existing accepted/revoke/redelivery E2E: Run `cfdee206-2bd7-4401-a30f-fac7bb3dc503`, ExternalExecution `c65323bb-3476-c852-b715-cd873b3bb6d8`, upstream **1**, n8n **1 → 1**; queued і new після revoke заблоковані. Обидва existing ordinary/early async variants також пройшли; сім попередніх corrective cases включені до 83, не заявлені як окремий додатковий suite.
+- Обидва forced-process-crash regressions — PASS: перед HTTP **0 → 0**, після acceptance **1 → 1**, новий process повертає Ambiguous без transport dispatch. Історія completed v1 після upgrade незмінна; його grant не відкриває v2.
+- Adapter suite повторено: **54/54 passed**, skipped 0, exit 0. Release solution build: **0 warnings / 0 errors**. Scoped C# whitespace verify, Prettier і `git diff --check` — exit 0. Candidate map **45/45** відповідає файлам; secret-pattern, conflict-marker, generated-artifact та trailing-whitespace scans чисті. EF model/migrations не змінювалися; міграції застосовувалися лише автоматизованими disposable fixtures. Angular/full suites та Compose images не заявляються як виконані.
+- Фінально: HEAD незмінний `50aee17cd8ae272b864efe4c369214d8454b87d9`, **25 modified / 20 untracked / 0 staged**. Новий untracked файл — `N8nCallbackKeyEncodingTests.cs`. Stage 5.1 — **partially completed**; після звіту зупинка без Git mutation.
+
+```powershell
+# RED: test added before production normalization fix; Expected 202 / Actual 401.
+dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-restore --filter "FullyQualifiedName~BomKeyFileAllowsOneSignedWorkflowCallback" --logger "console;verbosity=detailed" --maxcpucount:1 --verbosity quiet
+# Initial GREEN: 2/2; final broad run below includes both tests and all seven prior corrective cases.
+dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-restore --filter "FullyQualifiedName~BomKeyFileAllowsOneSignedWorkflowCallback|FullyQualifiedName~WorkflowSignerMatchesKeyRingForBomLineEndingsAndRejectsEmptyMaterial" --logger "console;verbosity=detailed" --maxcpucount:1 --verbosity quiet
+dotnet build AiControlCenter.sln --configuration Release --no-restore --maxcpucount:1 --verbosity quiet
+dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-build --filter "FullyQualifiedName~N8n|FullyQualifiedName~ExternalExecutionApplicationServiceTests|FullyQualifiedName~WorkerConsumerTests|FullyQualifiedName~OrchestratorRunTests|FullyQualifiedName~OrchestratorMigrationTests" --logger "console;verbosity=detailed" --maxcpucount:1 --verbosity quiet
+dotnet test tests/Unit/AiControlCenter.Integrations.UnitTests/AiControlCenter.Integrations.UnitTests.csproj --configuration Release --no-build --filter "FullyQualifiedName~N8nAsyncTransportTests|FullyQualifiedName~AgentRuntimeAdapterTests" --logger "console;verbosity=minimal" --maxcpucount:1
+git diff --check
+```
+
+## Async v2 corrective pass — 2026-11-26
+
+Початковий стан звірено: `feature/stage-5.1-runtime-adapters`, HEAD `50aee17cd8ae272b864efe4c369214d8454b87d9`, **25 modified / 15 untracked / 0 staged**. Повний diff і нові файли відповідають async v2; сторонні правки не перезаписувалися. Нижче — нові докази corrective pass, а не попередні 74/74, 54/54 чи 2/2. **Stage 5.1 partially completed.**
+
+### Обидва P2: RED → GREEN
+
+Тести додано й запущено до production fix: **0/3 passed, 3 failed**, exit 1.
+
+- `KeyARejectsExecutionBWithoutReceiptAndOnlyBoundKeyBCompletes`: очікував **401**, старий глобальний ключ A повертав **202** для execution B.
+- `RotationKeepsAcceptedOldVersionAndPinsNewExecutionToNewVersion`: очікував **202** для вже прийнятого execution під старою версією; старий код повертав **401** після зміни поточного ключа.
+- `AcceptedV2RevokeRedeliveryThenCallbackReconcilesWithoutRedispatch`: після committed revoke повтор production Worker завершувався **RpcException**, а не успішним PostConsume; тест не падав через власний watchdog.
+
+GREEN нового сфокусованого прогону: **7/7 passed**, skipped 0, exit 0. Перші два P2 закриті persisted key binding і read-only reconciliation, а concurrency/upgrade нижче — нове покриття, не заявлений RED production-дефект.
+
+| Умова                                     | Тест і фактичний результат                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Ключ конкретного execution                | `N8nCallbackSafetyTests.KeyARejectsExecutionBWithoutReceiptAndOnlyBoundKeyBCompletes` — PASS: ключ A → execution B дає 401, receipt=0, стан незмінний; B → 202 і одне застосування. Case-alias correlation payload також відхилено.                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Ротація та fail-closed                    | `RotationKeepsAcceptedOldVersionAndPinsNewExecutionToNewVersion` — PASS: старий execution зберіг версію 1 і перевіряється нею навіть при unavailable current=999; новий пінується до 2, відхиляє 1. `MissingBindingOrRetainedKeyCannotApplyOrCreateReceipt` — PASS: невідома correlation → 404; недоступний bound key → 503, без fallback/receipt/зміни стану.                                                                                                                                                                                                                                                                                                           |
+| Accepted → revoke → redelivery → callback | `N8nGatewayWorkerE2eTests.AcceptedV2RevokeRedeliveryThenCallbackReconcilesWithoutRedispatch` — PASS на реальному n8n 2.47.5: Worker отримав оригінал і новий RabbitMQ envelope того самого logical job. Reconciliation лишив Run Running / execution Submitted; callback завершив Run/Step/ExternalExecution Succeeded один раз, n8n усіх статусів **1 → 1**. Queued job утримано PreConsume barrier до committed revoke; він і новий Run заблоковані без upstream ID. Це тестова повторна публікація, не AMQP nack/requeue.                                                                                                                                             |
+| Конкурентні callbacks                     | `N8nCallbackSafetyTests.OverlappingCallbacksUseIndependentTransactionsAndApplyOneReceipt(false/true)` — **2/2 PASS**. Перший request тримає production FOR UPDATE lock, другий незалежний scope/transaction реально очікує lock у `pg_stat_activity`; лише тоді barrier відпускається. Однакові bytes → 202/200; різні валідно підписані bytes з тим самим event ID → 202/409. В обох: receipt=1, callback sequence=1, publish/application=1, перший terminal result незмінний. Не послідовний replay.                                                                                                                                                                   |
+| Upgrade зі збереженим sync v1             | `N8nGatewayWorkerE2eTests.PreviousSchemaWithCompletedRealN8nV1UpgradesWithoutHistoryLossOrGrantTransfer` — PASS. Production Integrations gRPC/gate/admission/JWT отримав реальний v1 upstream **1** і result з n8n. На попередній Orchestrator schema `20261115195434_HardenExternalExecutionRetention` записано completed N8n Run/Step/execution із цим upstream/result; після `20261126150831_AddN8nAsyncCallbacks` порівняно цілі retained rows Run/Step/execution/admission/grant. Статуси Succeeded і дані незмінні; callback binding null, receipts=0. Зміна connection на v2 не переносить v1 grant; async executions=0. Не порожня schema й не Hermes/Requested. |
+
+У першому GREEN прогоні accepted/revoke Run `9d141bdd-ff8b-46eb-b0be-49c22c73124e`, ExternalExecution `4d7a1f14-9395-8954-a1c0-6388f7e82b75`, upstream **1**. Upgrade fixture: Run `dd935d9f-bc3d-435c-9133-f45b40c57ae7`, Step `2d962f14-ea74-4977-a744-9da2d2425b25`, ExternalExecution `f81ad22b-c41c-4de4-8594-e038d13947a3`, реальний upstream **1**. Це різні disposable n8n fixtures, не повторний запуск одного Run.
+
+### Реалізація та межі
+
+- До HTTP dispatch транзакційно зберігаються UUID correlation, owner/connection/execution/contract і **key reference + version**, без сирого ключа. Operator registry містить точні owner/connection mappings та retained mounted key files. Callback спершу дістає лише bounded correlation lookup hint, потім перевіряє HMAC timestamp+raw bytes виключно persisted key version. Глобальний/поточний fallback відсутній; payload IDs не обирають ключ. Поточна версія потрібна лише для нової реєстрації. n8n signer використовує operator key ring та server-bound reference/version із submission.
+- Worker спочатку виконує authenticated read-only `ReconcileExternalExecution`; лише відсутнє execution потребує current capabilities/grant і нової реєстрації. Submitted/v2 використовує збережений binding, terminal/ambiguous не запускається повторно. Новий dispatch завжди проходить чинний grant і durable admission. Revoke не відкликає вже прийнятий результат.
+- Незакомічену migration `AddN8nAsyncCallbacks` доповнено nullable key-reference/version columns і відповідними model/snapshot; без backfill та перенесення grants. Основну БД не мігровано.
+- Key/concurrency component tests: TCP Kestrel + реальна PostgreSQL, counting status transport; це не повний Gateway E2E. Accepted/revoke та обидва existing async E2E: production Kestrel Gateway/Identity JWT, RabbitMQ/Worker, PostgreSQL, реальний n8n 2.47.5 і справжній callback HMAC. Upgrade fixture бере upstream через production Integrations gRPC, а історичні rows явно записує на попередній schema. **Compose application images для нового v2 corrective pass не перевірено**; старий Compose PASS нижче не поширюється на ці зміни.
+- Sync v1 workflow і format його admission hash не змінені. V2 disabled by default; main stack, DB, credentials та volumes не використано. Model APIs, ручні Runs, staging/commit/push/PR/merge не виконувалися. TOCTOU inspection GET → webhook POST зберігається; exactly-once не заявляється.
+
+### Фінальні нові перевірки corrective pass
+
+- Пов'язаний backend набір: **81/81 passed**, skipped 0, exit 0, 4.72 min. Включає всі сім нових cases, обидва existing async E2E, sync v1 E2E, grant/admission/deadline, Worker/Orchestrator та міграції. Це новий прогін на виправленому коді, не попередні 74/74.
+- У цьому прогоні accepted/revoke Run `36ce8925-252b-481e-b49b-18b4cc154f86`, ExternalExecution `40cee126-bde1-5453-b11b-c19d073a2023`, upstream **1**. Звичайний async Run `8b84f963-7998-4783-af03-818d68154fda`, ExternalExecution `5dc274eb-8a08-4353-b262-c1483e9c21a5`; ранній callback Run `f6f37c62-698e-4fbd-b716-fc867d5a591c`, ExternalExecution `22f2564f-69a9-7850-8209-5cfb64228e29`. В усіх окремих fixtures upstream **1**, Run/Step/ExternalExecution **Succeeded**, all-status n8n **1 → 1**, один applied receipt після restart/replay.
+- Повторений populated upgrade: Run `3a36a411-c902-455a-9cc4-1cd3d5aaef56`, Step `e920978b-914d-4339-8342-c548ec59140a`, ExternalExecution `f8c2c944-69d3-4360-af58-48a3621ef077`, реальний v1 upstream **1**; історія й v1 grant/admission незмінні.
+- Обидва OS-process-crash regressions пройшли з примусовим kill лише дочірнього test process: barrier перед HTTP → n8n **0 → 0**; після acceptance → **1 → 1**. Після нового process обидва повертають Ambiguous, admission OutcomeUnknown/result NULL, transport dispatch відсутній. Це не симуляція новим DI scope.
+- Adapter unit suite повторено: **54/54 passed**, skipped 0, exit 0. Release solution build: **0 warnings / 0 errors**. Orchestrator та Integrations EF CLI pending-model checks: **none**. Model checks використовували Infrastructure design-time factories із нефункціональною синтетичною адресою, без звернення до основної БД. Початкова спроба CLI зі startup API не запустила check через відсутність EF.Design у API; повтор із наявним Infrastructure factory пройшов, пакетів не додано.
+- Scoped C# whitespace verify та Prettier check — exit 0; `git diff --check` — exit 0. Перевірено всі modified **і untracked** кандидати: conflict markers, credential-pattern matches та generated-artifact paths не знайдено. Sync v1 workflow diff порожній. Початкові nullable warnings у новому upgrade fixture усунуто; наведений Release результат — фінальний чистий build.
+- HEAD незмінний `50aee17cd8ae272b864efe4c369214d8454b87d9`; **25 modified / 19 untracked / 0 staged**. Чотири нові файли corrective pass: key-binding contract, API key ring, callback-safety tests і populated-v1 upgrade test; решта — збережений async v2 кандидат та його scoped правки. Повні suites/Angular не запускалися й не заявляються: запитані focused backend/adapter перевірки наведено вище.
+
+```powershell
+dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-build --filter "FullyQualifiedName~N8n|FullyQualifiedName~ExternalExecutionApplicationServiceTests|FullyQualifiedName~WorkerConsumerTests|FullyQualifiedName~OrchestratorRunTests|FullyQualifiedName~OrchestratorMigrationTests" --logger "console;verbosity=detailed" --maxcpucount:1 --verbosity quiet
+dotnet test tests/Unit/AiControlCenter.Integrations.UnitTests/AiControlCenter.Integrations.UnitTests.csproj --configuration Release --no-build --filter "FullyQualifiedName~N8nAsyncTransportTests|FullyQualifiedName~AgentRuntimeAdapterTests" --logger "console;verbosity=minimal" --maxcpucount:1
+dotnet build AiControlCenter.sln --configuration Release --no-restore --maxcpucount:1 --verbosity quiet
+dotnet ef migrations has-pending-model-changes --project src/Services/Orchestrator/AiControlCenter.Orchestrator.Infrastructure --startup-project src/Services/Orchestrator/AiControlCenter.Orchestrator.Infrastructure --context OrchestratorDbContext --configuration Release --no-build
+dotnet ef migrations has-pending-model-changes --project src/Services/Integrations/AiControlCenter.Integrations.Infrastructure --startup-project src/Services/Integrations/AiControlCenter.Integrations.Infrastructure --context IntegrationsDbContext --configuration Release --no-build
+git diff --check
+```
+
+## Первинна async v2 реалізація — історичні результати до corrective pass
+
+Наведені в цьому розділі 74/74, 54/54 та 2/2 належать попередньому проходу. Два знайдені згодом P2 та нові перевірки виправленого коду описано вище; цей розділ не є новим доказом їх закриття.
+
+Baseline: branch `feature/stage-5.1-runtime-adapters`, HEAD `50aee17cd8ae272b864efe4c369214d8454b87d9`, чисте робоче дерево. Додано окремий disabled-by-default `aicontrolcenter.n8n-async.v2`; синхронний workflow v1 не змінено, старі grants не переносяться. **Stage 5.1 partially completed.** Повний [контракт, конфігурація та межі](../architecture/n8n-async-v2.md).
+
+- Production entry points на TCP Kestrel, справжні Gateway/Identity login + password change, RabbitMQ/Worker, migrated PostgreSQL і pinned реальний n8n **2.47.5**. Штатні JWT, per-connection grant, published-workflow verifier, durable admission та callback HMAC не підмінені. Test-only relay зберігає оригінальні bytes/signature й дає barriers; DNS bridge веде до ізольованого n8n. Це не новий deployment application images через Compose; попередній Compose-запис нижче стосується іншого HEAD.
+- Orchestrator комітить випадкову callback correlation до dispatch; вона прив'язана до persisted ExternalExecution/owner/connection/async contract. Callback URL задає сервер. HMAC-SHA256 перевіряється над timestamp і сирим body до JSON parsing, fixed-time comparison; окремий callback key, вікно -300/+30 секунд, максимум 32768 bytes і один 10-секундний deadline. Owner/Run ID із callback body не приймаються.
+- HTTP **202 accepted** залишає Run/Step незавершеними, ExternalExecution — **Submitted**, без result. Пізніший callback атомарно комітить receipt і **Succeeded / Succeeded / Succeeded** через наявні Run lock/UnitOfWork/outbox. Ack надсилається після commit. Останній нормальний E2E: Run `73f9ceae-311b-437e-9245-845d8cff6bdf`, ExternalExecution `59de9efa-2a9f-8157-9399-2de9430deaaa`, upstream n8n execution **1**, збережений результат `n8n async deterministic execution 1 completed`.
+- У власній історії n8n перевірено всі статуси: **1 → 1** після replay, справжнього restart Orchestrator host зі збереженою БД і пізньої події. Той самий event/body не застосовано вдруге; один applied receipt і незмінні Run revision/result/Step/ExternalExecution. Same event ID + інші bytes → 409. Неправильний підпис, body tampering під старим підписом, expired timestamp, невідома correlation, чужий connection і завеликий body відхилені без зміни стану.
+- Ранній callback відтворено окремим barrier: доставка справжньої HTTP acceptance відповіді Worker утримується до застосування callback. Persisted execution проходить **Dispatching → Succeeded**, а пізній Worker report не переписує статус/upstream ID/result. У фінальному вузькому прогоні: Run `78fe35fa-220e-44b7-b355-8e88779a2563`, ExternalExecution `2d3dd9be-4090-e05d-b780-499a01638b95`, upstream **1** у його окремому fixture.
+- Пізні callbacks після timeout або failure перевірені окремо seeded lifecycle fixtures без додаткового webhook dispatch. Deadline переводить невідомий async outcome в **Ambiguous**, Run/Step у Failed. Пізня подія записується як ignored без зміни terminal outcome. Retry/fallback/Resume не відкриваються.
+- Нова Orchestrator migration **`20261126150831_AddN8nAsyncCallbacks`** додає nullable binding та retained receipts з FK Restrict. Migration regressions пройшли upgrade/rollback/re-upgrade, pending model check та populated historical execution: старі записи залишилися без callback binding, історія й restrictive deletion збережені. Integrations schema не змінена; її pending-model check також clean.
+
+Нові результати цього проходу:
+
+- Adapter unit tests: **54/54 passed**, skipped 0, включно з п'ятьма новими async transport cases; повторені на фінальних Release assemblies.
+- Фінальний вузький async E2E на Release assemblies після додавання raw-body tampering assertion: **2/2 passed**, skipped 0, exit 0. Обидва варіанти повторно перевірили підпис n8n, lifecycle, restart/replay, негативні callbacks і **1 → 1**; це окремі ізольовані fixtures, не два executions одного Run.
+- Пов'язаний backend набір: **74/74 passed**, skipped 0, exit 0; async E2E, sync v1 E2E, control/admission/deadline/crash, Worker, Orchestrator Run і migrations. Реальні forced-process-crash cases зберегли upstream **0 → 0** до HTTP та **1 → 1** після acceptance, без redispatch.
+- Release solution build: **0 warnings / 0 errors**. EF CLI pending-model checks Orchestrator/Integrations: **none**. Scoped C# whitespace formatter і Prettier пройдені; `git diff --check`, conflict-marker та candidate secret/artifact scans — clean.
+- Перший широкий прогін: **61 passed / 13 failed**. Причини — historical fixture вставляв поточну EF-модель у стару schema без callback columns; інший cleanup TRUNCATE не включав нову receipt FK-таблицю. Виправлено лише fixtures: параметризований INSERT старих columns та явний список test cleanup tables, без CASCADE або послаблення production FK. Повтор **74/74** вище є новим результатом. Окремий перший unit запуск не стартував через sandbox VSTest IPC/pipe, його не зараховано; з дозволеним локальним IPC — **54/54**, timeout не збільшувався.
+
+Команди перевірки:
+
+```powershell
+dotnet test tests/Unit/AiControlCenter.Integrations.UnitTests/AiControlCenter.Integrations.UnitTests.csproj --configuration Release --no-build --filter "FullyQualifiedName~N8nAsyncTransportTests|FullyQualifiedName~AgentRuntimeAdapterTests" --logger "console;verbosity=minimal" --maxcpucount:1
+dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-restore --filter "FullyQualifiedName~N8n|FullyQualifiedName~ExternalExecutionApplicationServiceTests|FullyQualifiedName~WorkerConsumerTests|FullyQualifiedName~OrchestratorRunTests|FullyQualifiedName~OrchestratorMigrationTests" --logger "console;verbosity=detailed" --maxcpucount:1 --verbosity quiet
+dotnet build AiControlCenter.sln --configuration Release --no-restore --maxcpucount:1 --verbosity quiet
+dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-build --filter "FullyQualifiedName~SignedAsyncCallbackCompletesOneRun" --logger "console;verbosity=detailed" --maxcpucount:1
+git diff --check
+```
+
+Лише автоматизовані ізольовані fixtures із тестовими секретами та deterministic workflow без AI. Основний stack/DB/credentials/volumes, Hermes/OpenClaw, model APIs, ручні Runs, staging/commit/push/PR/merge не використовувалися. Новий контракт не активовано поза тестами. TOCTOU inspection GET → webhook POST не усунуто; exactly-once чи завершення всього Stage 5.1 не заявляються.
+
+Сукупний кандидат async v2 і corrective passes (25 modified / 20 untracked / 0 staged; без generated build outputs):
+
+```text
+docs/architecture/agent-runtime-adapters.md
+docs/architecture/n8n-async-v2.md
+docs/verification/stage-5.1-acceptance.md
+docker/n8n/workflows/aicontrolcenter-n8n-async-v2.json
+src/BuildingBlocks/AiControlCenter.Grpc.Contracts/Protos/agent_execution.proto
+src/Gateway/AiControlCenter.Gateway/appsettings.json
+src/Services/Integrations/AiControlCenter.Integrations.Api/AgentRuntimeExecutionGrpcService.cs
+src/Services/Integrations/AiControlCenter.Integrations.Api/appsettings.json
+src/Services/Integrations/AiControlCenter.Integrations.Application/AgentRuntimeModels.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/AiControlCenter.Integrations.Infrastructure.csproj
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/AgentRuntimeAdapters.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/N8nAsyncContract.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/N8nAsyncTransport.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/N8nWorkflowVerifier.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/PostgresN8nDispatchAdmission.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/PostgresN8nExecutionControl.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Api/Grpc/RunProgressGrpcService.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Api/N8nCallbackEndpoints.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Api/N8nCallbackKeyRing.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Api/N8nCallbackOptions.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Api/Program.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Api/appsettings.json
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Application/ExternalExecutionApplicationService.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Application/N8nCallbackApplicationService.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Application/N8nCallbackKeyBinding.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Domain/ExternalExecution.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Domain/N8nCallbackReceipt.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Infrastructure/DependencyInjection.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Infrastructure/Persistence/ExternalExecutionConfiguration.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Infrastructure/Persistence/N8nCallbackReceiptConfiguration.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Infrastructure/Persistence/N8nCallbackRepository.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Infrastructure/Persistence/Migrations/20261126150831_AddN8nAsyncCallbacks.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Infrastructure/Persistence/Migrations/20261126150831_AddN8nAsyncCallbacks.Designer.cs
+src/Services/Orchestrator/AiControlCenter.Orchestrator.Infrastructure/Persistence/Migrations/OrchestratorDbContextModelSnapshot.cs
+src/Services/Worker/AiControlCenter.Worker.Service/Messaging/AiAgentRunConsumer.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/N8nAsyncGatewayWorkerTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/N8nAsyncUpgradeTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/N8nCallbackConfigurationTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/N8nCallbackKeyEncodingTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/N8nCallbackSafetyTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/N8nExecutionControlTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/N8nGatewayWorkerE2eTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OrchestratorMigrationTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OrchestratorRunTests.cs
+tests/Unit/AiControlCenter.Integrations.UnitTests/N8nAsyncTransportTests.cs
+```
+
 ## Ізольоване Compose deployment verification — 2026-11-26 — PASS
 
 Compose project `aicc-img-2ff266f2d6` запустив реальні application images, зібрані з HEAD `dfb765d6d3ddc095cbb9487d9dc3d3af31e0a4b6`, а не Kestrel test host. Image IDs запущених контейнерів звірено зі зібраними образами. n8n pinned `2.47.5`; усі 10 runtime-сервісів були `healthy`, усі 7 migration/init/baseline jobs завершилися з кодом `0`.

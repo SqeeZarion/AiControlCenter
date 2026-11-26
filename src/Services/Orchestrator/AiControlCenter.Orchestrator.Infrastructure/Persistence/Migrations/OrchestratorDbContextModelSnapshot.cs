@@ -428,6 +428,24 @@ namespace AiControlCenter.Orchestrator.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("agent_run_id");
 
+                    b.Property<string>("CallbackContract")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("callback_contract");
+
+                    b.Property<Guid?>("CallbackCorrelationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("callback_correlation_id");
+
+                    b.Property<string>("CallbackKeyReference")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("callback_key_reference");
+
+                    b.Property<int?>("CallbackKeyVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("callback_key_version");
+
                     b.Property<int>("CallbackSequence")
                         .HasColumnType("integer")
                         .HasColumnName("callback_sequence");
@@ -553,6 +571,9 @@ namespace AiControlCenter.Orchestrator.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CallbackCorrelationId")
+                        .IsUnique();
+
                     b.HasIndex("RunStepId");
 
                     b.HasIndex("AgentRunId", "StepSequence")
@@ -571,6 +592,36 @@ namespace AiControlCenter.Orchestrator.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_external_executions_step", "step_sequence > 0");
                         });
+                });
+
+            modelBuilder.Entity("AiControlCenter.Orchestrator.Domain.N8nCallbackReceipt", b =>
+                {
+                    b.Property<Guid>("ExecutionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("execution_id");
+
+                    b.Property<string>("EventId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("event_id");
+
+                    b.Property<bool>("Applied")
+                        .HasColumnType("boolean")
+                        .HasColumnName("applied");
+
+                    b.Property<string>("ContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("content_hash");
+
+                    b.Property<DateTimeOffset>("ReceivedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("received_at");
+
+                    b.HasKey("ExecutionId", "EventId");
+
+                    b.ToTable("n8n_callback_receipts", "orchestrator");
                 });
 
             modelBuilder.Entity("AiControlCenter.Orchestrator.Domain.RunStep", b =>
@@ -823,6 +874,15 @@ namespace AiControlCenter.Orchestrator.Infrastructure.Persistence.Migrations
                     b.HasOne("AiControlCenter.Orchestrator.Domain.RunStep", null)
                         .WithMany()
                         .HasForeignKey("RunStepId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AiControlCenter.Orchestrator.Domain.N8nCallbackReceipt", b =>
+                {
+                    b.HasOne("AiControlCenter.Orchestrator.Domain.ExternalExecution", null)
+                        .WithMany()
+                        .HasForeignKey("ExecutionId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

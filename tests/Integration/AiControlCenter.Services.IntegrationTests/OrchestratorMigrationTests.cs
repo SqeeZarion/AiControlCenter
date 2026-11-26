@@ -270,12 +270,26 @@ public sealed class OrchestratorMigrationTests : IAsyncLifetime
         var execution = ExternalExecution.Create(Guid.NewGuid(), run.Id, run.OwnerUserId,
             run.Steps.Single().Id, 1, "Hermes", runtimeConnectionId, "operation",
             "retention-test", "retention-key", now.AddMinutes(5), now.AddSeconds(3));
-        db.ExternalExecutions.Add(execution);
-        await db.SaveChangesAsync();
+        // Seed the historical schema using only columns present at that version. The current
+        // EF model deliberately includes the new nullable callback columns and cannot seed it.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO orchestrator.external_executions
+                (id, agent_run_id, owner_user_id, run_step_id, step_sequence, runtime_type,
+                 runtime_connection_id, operation_id, correlation_id, idempotency_key,
+                 status, dispatch_state, created_at, updated_at, deadline_at, poll_attempts, callback_sequence)
+            VALUES ({execution.Id}, {run.Id}, {run.OwnerUserId}, {execution.RunStepId}, 1, 'Hermes',
+                {runtimeConnectionId}, 'operation', 'retention-test', 'retention-key', 'Requested',
+                'NotStarted', {execution.CreatedAt}, {execution.UpdatedAt}, {execution.DeadlineAt}, 0, 0)
+            """);
         Assert.Equal(1, await ScalarAsync<int>(
             $"SELECT count(*)::int FROM orchestrator.external_executions WHERE id='{execution.Id}'"));
 
         await db.Database.MigrateAsync();
+
+        var legacy = await db.ExternalExecutions.AsNoTracking().SingleAsync(x => x.Id == execution.Id);
+        Assert.Null(legacy.CallbackContract);
+        Assert.Null(legacy.CallbackCorrelationId);
+        Assert.Empty(await db.Set<N8nCallbackReceipt>().ToArrayAsync());
 
         var exception = await Assert.ThrowsAsync<PostgresException>(() =>
             ExecuteAsync($"DELETE FROM orchestrator.agent_runs WHERE id='{run.Id}'"));

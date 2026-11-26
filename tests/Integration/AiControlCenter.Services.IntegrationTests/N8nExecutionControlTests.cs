@@ -33,6 +33,30 @@ public sealed class N8nExecutionControlTests : IAsyncLifetime, IAsyncDisposable
     }
 
     [Fact]
+    public async Task SyncGrantDoesNotTransferToAsyncContractAndAsyncRemainsDisabledByDefault()
+    {
+        await using var provider = Services();
+        var original = await ConnectionAsync(provider);
+        await using var scope = provider.CreateAsyncScope();
+        var control = scope.ServiceProvider.GetRequiredService<IN8nExecutionControl>();
+        await control.SetAsync(original.OwnerUserId, original.Id, original.Version, true, default);
+        var db = scope.ServiceProvider.GetRequiredService<IntegrationsDbContext>();
+        var connection = await db.AgentRuntimeConnections.SingleAsync();
+        connection.Replace(connection.DisplayName, connection.Endpoint,
+            "{\"contract\":\"aicontrolcenter.n8n-async.v2\",\"webhookPath\":\"webhook/aicontrolcenter-agent-async-v2\"}",
+            null, null, DateTimeOffset.UtcNow);
+        await db.SaveChangesAsync();
+        Assert.False((await control.GetAsync(connection, default)).Enabled);
+        var error = await Assert.ThrowsAsync<N8nExecutionControlException>(() => control.SetAsync(
+            connection.OwnerUserId, connection.Id, connection.Version, true, default));
+        Assert.Equal("n8n_verification_not_configured", error.Code);
+        var calls = 0;
+        var result = await control.DispatchAsync(connection, _ => { calls++; return Task.FromResult(Success()); }, default);
+        Assert.Equal(AgentRuntimeDispatchEvidence.NotStarted, result.DispatchEvidence);
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
     public async Task AbsentGrantIncludingLegacyHealthyIsDeniedAndPersistedGrantSurvivesNewComposition()
     {
         AgentRuntimeConnection connection;

@@ -113,7 +113,7 @@ internal sealed class PostgresN8nExecutionControl(IServiceScopeFactory scopes,
 
     private static N8nExecutionAccess Permission(AgentRuntimeConnection connection, N8nExecutionGrant? grant) =>
         grant is not null && grant.RevokedAt is null && connection.Status != AgentRuntimeConnectionStatus.Revoked
-            && grant.WorkflowHash == N8nWorkflowVerifier.ExpectedHash
+            && grant.WorkflowHash == N8nWorkflowVerifier.ExpectedHashFor(connection)
             && grant.ConfigurationHash == N8nWorkflowVerifier.Binding(connection)
                 ? new(true, "n8n_controlled_execution_enabled", grant.ApprovedAt)
                 : new(false, "n8n_execution_disabled_or_configuration_changed");

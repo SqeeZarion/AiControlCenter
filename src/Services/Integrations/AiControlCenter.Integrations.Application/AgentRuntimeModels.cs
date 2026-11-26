@@ -37,7 +37,11 @@ public sealed record AgentRuntimeStartRequest(
     string? SystemPrompt,
     DateTimeOffset DeadlineAt,
     string? CallbackUrl,
-    string? CallbackToken);
+    string? CallbackToken,
+    Guid? ExecutionId = null,
+    Guid? CallbackCorrelationId = null,
+    string? CallbackKeyReference = null,
+    int? CallbackKeyVersion = null);
 
 public sealed record AgentRuntimeStartResult(
     AgentRuntimeExecutionState State,
@@ -46,7 +50,8 @@ public sealed record AgentRuntimeStartResult(
     string? Output,
     string? SafeErrorCode,
     string? SafeError,
-    DateTimeOffset? NextPollAt);
+    DateTimeOffset? NextPollAt,
+    bool AwaitingCallback = false);
 
 public sealed record AgentRuntimeStatusResult(
     AgentRuntimeExecutionState State,

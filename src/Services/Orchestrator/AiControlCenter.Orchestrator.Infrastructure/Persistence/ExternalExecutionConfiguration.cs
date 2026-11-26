@@ -44,6 +44,11 @@ internal sealed class ExternalExecutionConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.PollAttempts).HasColumnName("poll_attempts");
         builder.Property(x => x.CallbackSequence).HasColumnName("callback_sequence");
         builder.Property(x => x.LastCallbackHash).HasColumnName("last_callback_hash").HasMaxLength(128);
+        builder.Property(x => x.CallbackContract).HasColumnName("callback_contract").HasMaxLength(64);
+        builder.Property(x => x.CallbackCorrelationId).HasColumnName("callback_correlation_id");
+        builder.Property(x => x.CallbackKeyReference).HasColumnName("callback_key_reference").HasMaxLength(128);
+        builder.Property(x => x.CallbackKeyVersion).HasColumnName("callback_key_version");
+        builder.HasIndex(x => x.CallbackCorrelationId).IsUnique();
         builder.Property(x => x.Version).HasColumnName("xmin").IsRowVersion();
         builder.HasOne<AgentRun>().WithMany().HasForeignKey(x => x.AgentRunId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<RunStep>().WithMany().HasForeignKey(x => x.RunStepId).OnDelete(DeleteBehavior.Restrict);

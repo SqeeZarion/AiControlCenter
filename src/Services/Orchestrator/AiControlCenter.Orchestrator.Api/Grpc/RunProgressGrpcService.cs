@@ -11,7 +11,7 @@ namespace AiControlCenter.Orchestrator.Api.Grpc;
 public sealed class RunProgressGrpcService(
     AgentRunApplicationService runs,
     ExternalExecutionApplicationService externalExecutions,
-    IOptions<WorkerGrpcOptions> options) : RunProgress.RunProgressBase
+    IOptions<WorkerGrpcOptions> options, IConfiguration configuration) : RunProgress.RunProgressBase
 {
     private const string ApiKeyHeader = "x-worker-api-key";
 
@@ -123,10 +123,14 @@ public sealed class RunProgressGrpcService(
                 "Valid execution, owner and deadline values are required."));
         var connectionId = Guid.TryParse(request.RuntimeConnectionId, out var connection)
             ? connection : (Guid?)null;
+        if (!string.IsNullOrEmpty(request.CallbackContract)
+            && (!configuration.GetValue<bool>("AgentRuntimes:N8nAsync:Enabled")
+                || request.CallbackContract != N8nCallbackEndpoints.Contract))
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, "Asynchronous callbacks are disabled."));
         var result = await ExecuteAsync(() => externalExecutions.RegisterAsync(new(
             executionId, ids.RunId, ids.MessageId, ownerId, request.StepSequence,
             request.RuntimeType, connectionId, request.OperationId, request.CorrelationId,
-            request.IdempotencyKey, deadline), context.CancellationToken));
+            request.IdempotencyKey, deadline, EmptyToNull(request.CallbackContract)), context.CancellationToken));
         return new RunProgressReply
         {
             Accepted = result.Accepted,
@@ -141,6 +145,45 @@ public sealed class RunProgressGrpcService(
             ExternalResult = result.Result ?? string.Empty,
             ExternalSafeErrorCode = result.SafeErrorCode ?? string.Empty,
             ExternalSafeError = result.SafeError ?? string.Empty,
+            CallbackCorrelationId = result.CallbackCorrelationId?.ToString() ?? string.Empty,
+            CallbackContract = result.CallbackContract ?? string.Empty,
+            CallbackKeyReference = result.CallbackKeyReference ?? string.Empty,
+            CallbackKeyVersion = result.CallbackKeyVersion ?? 0,
+        };
+    }
+
+    public override async Task<RunProgressReply> ReconcileExternalExecution(
+        RegisterExternalExecutionRequest request, ServerCallContext context)
+    {
+        Authenticate(context);
+        var ids = ParseIds(request.RunId, request.MessageId);
+        if (!Guid.TryParse(request.ExecutionId, out var execution) || execution == Guid.Empty
+            || !Guid.TryParse(request.OwnerUserId, out var owner) || owner == Guid.Empty
+            || !Guid.TryParse(request.RuntimeConnectionId, out var connection)
+            || !DateTimeOffset.TryParse(request.DeadlineAt, out var deadline))
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Valid reconciliation binding is required."));
+        var result = await ExecuteAsync(() => externalExecutions.ReconcileAsync(new(execution,
+            ids.RunId, ids.MessageId, owner, request.StepSequence, request.RuntimeType, connection,
+            request.OperationId, request.CorrelationId, request.IdempotencyKey, deadline), context.CancellationToken));
+        if (result is null) return new RunProgressReply { Accepted = false };
+        return new RunProgressReply
+        {
+            Accepted = true,
+            AlreadyApplied = true,
+            Revision = result.Revision,
+            Status = result.RunStatus.ToString(),
+            ExternalExecutionStatus = result.ExecutionStatus.ToString(),
+            ExternalDispatchState = result.DispatchState.ToString(),
+            ExternalExecutionId = result.ExternalExecutionId ?? "",
+            ExternalNextPollAt = result.NextPollAt?.ToString("O") ?? "",
+            ExternalDeadlineAt = result.DeadlineAt.ToString("O"),
+            ExternalResult = result.Result ?? "",
+            ExternalSafeErrorCode = result.SafeErrorCode ?? "",
+            ExternalSafeError = result.SafeError ?? "",
+            CallbackCorrelationId = result.CallbackCorrelationId?.ToString() ?? "",
+            CallbackContract = result.CallbackContract ?? "",
+            CallbackKeyReference = result.CallbackKeyReference ?? "",
+            CallbackKeyVersion = result.CallbackKeyVersion ?? 0,
         };
     }
 
@@ -176,6 +219,10 @@ public sealed class RunProgressGrpcService(
         catch (AgentRunConflictException exception)
         {
             throw new RpcException(new Status(StatusCode.FailedPrecondition, exception.Message));
+        }
+        catch (N8nCallbackKeyUnavailableException)
+        {
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, "Callback key binding is unavailable; no dispatch permitted."));
         }
         catch (AgentRunRuleViolationException exception)
         {

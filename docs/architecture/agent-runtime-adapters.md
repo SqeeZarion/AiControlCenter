@@ -1,5 +1,7 @@
 # Agent Runtime Adapters
 
+The separate, disabled-by-default [n8n async callback v2 contract](n8n-async-v2.md) adds signed terminal callbacks without replacing synchronous v1 or transferring its grants. Each execution pins an owner/connection-scoped callback key reference/version before dispatch; reconciliation of accepted work does not require a current dispatch grant. Stage 5.1 remains partially completed; the published-workflow TOCTOU limitation remains in force.
+
 ## Призначення і межі
 
 Stage 5.1 додає єдиний versioned контракт делегованого виконання агентів, не створюючи другу систему Run state. `AgentRun` і `RunStep` залишаються в Orchestrator, а зовнішній runtime ніколи не отримує доступ до PostgreSQL або RabbitMQ і не може самостійно завершити Run чи запустити fallback.
@@ -12,7 +14,7 @@ Stage 5.1 додає єдиний versioned контракт делегован�
 
 ### Підготовка довіреного workflow
 
-Operator має опублікувати незмінений `docker/n8n/workflows/aicontrolcenter-n8n-webhook-v1.json` у pinned n8n 2.47.5. Підтримується тільки workflow ID `AiCCN8nWebhookV1`, контракт `aicontrolcenter.n8n-webhook.v1`, path `webhook/aicontrolcenter-agent-v1` та JWT credential reference з цього шаблону. Інші workflows, довільні nodes/options або caller-claimed версії не схвалюються.
+Для синхронного v1 operator має опублікувати незмінений `docker/n8n/workflows/aicontrolcenter-n8n-webhook-v1.json` у pinned n8n 2.47.5. Підтримується тільки workflow ID `AiCCN8nWebhookV1`, контракт `aicontrolcenter.n8n-webhook.v1`, path `webhook/aicontrolcenter-agent-v1` та JWT credential reference з цього шаблону. Інші workflows, довільні nodes/options або caller-claimed версії не схвалюються. Окремий opt-in async v2 має власний embedded шаблон і потребує нового допуску; див. [async contract](n8n-async-v2.md).
 
 Окремий server-controlled read-only API key із scope `workflow:read` необхідний для inspection. Він створюється оператором у n8n Settings → n8n API, монтується в Integrations як read-only secret file і ніколи не вводиться в connection JSON або API request. [Офіційна n8n authentication документація](https://docs.n8n.io/api/authentication/) описує header `X-N8N-API-KEY` і scoped keys. Не надавати workflow write/execute чи credential read permissions.
 
@@ -151,7 +153,7 @@ stateDiagram-v2
     Ambiguous --> [*]
 ```
 
-Terminal entity immutable: late polling/callback result, dispatch evidence і duplicate sequence не переписують outcome; прийнятий external ID також не може бути замінений іншим. `UpdatedAt` є останнім persisted status observation, `SubmittedAt` — acceptance time, `PollAttempts` — кількість running observations. Callback counters зарезервовані в schema, але callback transport не активований. Foreign keys використовують `Restrict`, тому видалення Run/RunStep не каскадно стирає історичний execution record.
+Terminal entity immutable: late polling/callback result, dispatch evidence і duplicate sequence не переписують outcome; прийнятий external ID також не може бути замінений іншим. `UpdatedAt` є останнім persisted status observation, `SubmittedAt` — acceptance time, `PollAttempts` — кількість running observations. Окремий opt-in n8n async v2 збільшує callback sequence лише після застосування підписаного результату; receipts переживають restart. Foreign keys використовують `Restrict`, тому видалення Run/RunStep не каскадно стирає історичний execution record.
 
 ## Кероване скасування
 
@@ -163,7 +165,7 @@ Hermes рекламує cancel capability за перевіреним Runs API. 
 
 ## Callback policy
 
-У цій реалізації callback endpoints **не створені**. Для перевірених контрактів використовується polling (Hermes) або synchronous response (AiControlCenter n8n fixture). Офіційний підписаний callback contract для цих обраних поверхонь не підтверджений. Тому `supportsCallback=false`; opaque callback tokens не генеруються, а неперевірений webhook не може змінити Run.
+Hermes і синхронний n8n v1 не змінені: для них callback transport не вмикається. Окремий [n8n async v2](n8n-async-v2.md) додає disabled-by-default HMAC endpoint із raw-body signature, timestamp window, server-generated persisted correlation та durable event receipts. Він не покладається на owner/Run ID із callback body й атомарно застосовує результат через Orchestrator. Неперевірений webhook не може змінити Run; terminal outcome не переписується. Це контракт AiControlCenter для явно перевіреного workflow, не універсальний офіційний n8n callback API.
 
 ## Capability matrix
 
@@ -305,7 +307,7 @@ Health probe не запускає Run або AI generation. Поточні pers
 - secret write-only, шифрується окремими key rings у Integrations та n8n і ніколи не входить до webhook body/URL;
 - n8n JWT живе одну хвилину, містить `iss`, `aud`, connection reference, operation `jti`, `iat`, `nbf`, `exp`; signature перевіряє official JWT credential;
 - synchronous timeout після початку dispatch є ambiguous: retry, fallback і Resume заборонені;
-- callback endpoint не існує, тому replay/late-callback surface відсутній; додавати його можна лише разом із raw-body signature, timestamp/nonce store та owner/execution binding.
+- n8n async v2 має окремий opt-in callback surface: raw-body HMAC, timestamp window, persisted event hash/receipt та owner/connection/execution binding; replay і пізні події не змінюють terminal outcome. Синхронний v1 не приймає callbacks.
 
 ## Upgrade/versioning policy
 

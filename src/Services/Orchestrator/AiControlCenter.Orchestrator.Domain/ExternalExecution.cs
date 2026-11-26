@@ -79,6 +79,10 @@ public sealed class ExternalExecution
     public int PollAttempts { get; private set; }
     public int CallbackSequence { get; private set; }
     public string? LastCallbackHash { get; private set; }
+    public Guid? CallbackCorrelationId { get; private set; }
+    public string? CallbackContract { get; private set; }
+    public string? CallbackKeyReference { get; private set; }
+    public int? CallbackKeyVersion { get; private set; }
     public uint Version { get; private set; }
 
     public bool IsTerminal => Status is ExternalExecutionStatus.Succeeded or ExternalExecutionStatus.Failed
@@ -89,6 +93,19 @@ public sealed class ExternalExecution
         string idempotencyKey, DateTimeOffset deadlineAt, DateTimeOffset now) =>
         new(id, runId, ownerUserId, runStepId, stepSequence, runtimeType, connectionId, operationId,
             correlationId, idempotencyKey, deadlineAt, now);
+
+    public void EnableN8nCallback(string contract, string keyReference, int keyVersion)
+    {
+        if (RuntimeType != "N8n" || RuntimeConnectionId is null
+            || contract != "aicontrolcenter.n8n-async.v2" || Status != ExternalExecutionStatus.Requested
+            || CallbackCorrelationId is not null)
+            throw new InvalidOperationException("Invalid asynchronous execution binding.");
+        CallbackContract = contract;
+        CallbackKeyReference = Require(keyReference, 128, nameof(keyReference));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(keyVersion);
+        CallbackKeyVersion = keyVersion;
+        CallbackCorrelationId = Guid.NewGuid();
+    }
 
     public void MarkDispatchStarted(DateTimeOffset now)
     {

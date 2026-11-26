@@ -4,7 +4,8 @@ namespace AiControlCenter.Orchestrator.Application;
 
 public sealed record RegisterExternalExecutionCommand(Guid ExecutionId, Guid RunId, Guid MessageId,
     Guid OwnerUserId, int StepSequence, string RuntimeType, Guid? RuntimeConnectionId,
-    string OperationId, string CorrelationId, string IdempotencyKey, DateTimeOffset DeadlineAt);
+    string OperationId, string CorrelationId, string IdempotencyKey, DateTimeOffset DeadlineAt,
+    string? CallbackContract = null);
 public sealed record ReportExternalExecutionCommand(Guid ExecutionId, Guid RunId, Guid MessageId,
     ExternalExecutionStatus Status, ExternalDispatchState DispatchState, string? ExternalExecutionId,
     string? Result, string? SafeErrorCode, string? SafeError, DateTimeOffset? NextPollAt);
@@ -18,11 +19,13 @@ public sealed record ExternalExecutionDto(Guid Id, Guid RunId, Guid RunStepId, i
 public sealed record ExternalExecutionRegistrationResult(bool Accepted, bool AlreadyApplied,
     long Revision, AgentRunStatus RunStatus, ExternalExecutionStatus ExecutionStatus,
     ExternalDispatchState DispatchState, string? ExternalExecutionId, DateTimeOffset? NextPollAt,
-    DateTimeOffset DeadlineAt, string? Result, string? SafeErrorCode, string? SafeError);
+    DateTimeOffset DeadlineAt, string? Result, string? SafeErrorCode, string? SafeError,
+    Guid? CallbackCorrelationId = null, string? CallbackContract = null,
+    string? CallbackKeyReference = null, int? CallbackKeyVersion = null);
 
 public sealed class ExternalExecutionApplicationService(IAgentRunRepository runs,
     IExternalExecutionRepository executions, IOrchestratorUnitOfWork unitOfWork, TimeProvider timeProvider,
-    IAgentRuntimeCancellationClient cancellationClient)
+    IAgentRuntimeCancellationClient cancellationClient, IN8nCallbackKeyResolver? callbackKeys = null)
 {
     public async Task<IReadOnlyCollection<ExternalExecutionDto>> ListAsync(Guid runId,
         Guid requestUserId, bool canViewAll, CancellationToken cancellationToken)
@@ -139,6 +142,12 @@ public sealed class ExternalExecutionApplicationService(IAgentRunRepository runs
         var execution = ExternalExecution.Create(command.ExecutionId, command.RunId, command.OwnerUserId,
             step.Id, command.StepSequence, command.RuntimeType, command.RuntimeConnectionId, command.OperationId,
             command.CorrelationId, command.IdempotencyKey, command.DeadlineAt, timeProvider.GetUtcNow());
+        if (command.CallbackContract is not null)
+        {
+            var key = callbackKeys is null ? throw new N8nCallbackKeyUnavailableException()
+                : await callbackKeys.BindCurrentAsync(run.OwnerUserId, run.RuntimeConnectionId!.Value, token);
+            execution.EnableN8nCallback(command.CallbackContract, key.Reference, key.Version);
+        }
         executions.Add(execution);
         await unitOfWork.SaveChangesAsync(token);
         return Registration(run, execution, false);
@@ -149,10 +158,13 @@ public sealed class ExternalExecutionApplicationService(IAgentRunRepository runs
     {
         var run = await runs.GetForUpdateAsync(command.RunId, token)
             ?? throw new AgentRunNotFoundException(command.RunId);
-        EnsureOwnership(run, command.MessageId, run.OwnerUserId);
         var execution = await executions.GetAsync(command.ExecutionId, true, token)
             ?? throw new AgentRunConflictException("External execution was not registered.");
-        if (execution.AgentRunId != run.Id || execution.IsTerminal)
+        if (execution.AgentRunId != run.Id || run.ExecutionMessageId != command.MessageId)
+            throw new AgentRunConflictException("External execution does not match the run.");
+        // An early callback can finish the Run while Start is still awaiting HTTP acceptance.
+        // A late Worker report is an idempotent no-op, never a terminal-state overwrite.
+        if (execution.IsTerminal || run.Status != AgentRunStatus.Running)
             return new(true, true, run.Revision, run.Status);
         var now = timeProvider.GetUtcNow();
         if (command.DispatchState == ExternalDispatchState.DispatchStarted)
@@ -179,14 +191,29 @@ public sealed class ExternalExecutionApplicationService(IAgentRunRepository runs
             throw new AgentRunConflictException("Run ownership or lifecycle does not allow external execution.");
     }
 
+    public Task<ExternalExecutionRegistrationResult?> ReconcileAsync(RegisterExternalExecutionCommand command,
+        CancellationToken cancellationToken) => unitOfWork.ExecuteInTransactionAsync<ExternalExecutionRegistrationResult?>(async token =>
+    {
+        var run = await runs.GetForUpdateAsync(command.RunId, token) ?? throw new AgentRunNotFoundException(command.RunId);
+        if (run.OwnerUserId != command.OwnerUserId || run.ExecutionMessageId != command.MessageId)
+            throw new AgentRunConflictException("Run ownership does not allow reconciliation.");
+        var existing = await executions.GetAsync(command.ExecutionId, true, token);
+        if (existing is null) return null;
+        // Read-only reconciliation uses the immutable persisted contract/key binding, not a fresh
+        // provider/grant lookup. This path never creates a registration or permits dispatch.
+        EnsureRegistrationMatches(existing, command, compareContract: false);
+        return Registration(run, existing, true);
+    }, cancellationToken);
+
     private static void EnsureRegistrationMatches(ExternalExecution execution,
-        RegisterExternalExecutionCommand command)
+        RegisterExternalExecutionCommand command, bool compareContract = true)
     {
         if (execution.AgentRunId != command.RunId
             || execution.OwnerUserId != command.OwnerUserId
             || execution.StepSequence != command.StepSequence
             || !string.Equals(execution.RuntimeType, command.RuntimeType, StringComparison.Ordinal)
             || execution.RuntimeConnectionId != command.RuntimeConnectionId
+            || compareContract && execution.CallbackContract != command.CallbackContract
             || !string.Equals(execution.OperationId, command.OperationId, StringComparison.Ordinal)
             || !string.Equals(execution.CorrelationId, command.CorrelationId, StringComparison.Ordinal)
             || !string.Equals(execution.IdempotencyKey, command.IdempotencyKey, StringComparison.Ordinal))
@@ -198,5 +225,6 @@ public sealed class ExternalExecutionApplicationService(IAgentRunRepository runs
         ExternalExecution execution, bool alreadyApplied) => new(true, alreadyApplied,
         run.Revision, run.Status, execution.Status, execution.DispatchState,
         execution.ExternalExecutionId, execution.NextPollAt, execution.DeadlineAt,
-        execution.Result, execution.SafeErrorCode, execution.SafeError);
+        execution.Result, execution.SafeErrorCode, execution.SafeError, execution.CallbackCorrelationId,
+        execution.CallbackContract, execution.CallbackKeyReference, execution.CallbackKeyVersion);
 }

@@ -289,7 +289,7 @@ public sealed class AiAgentRunConsumer(RunProgress.RunProgressClient progress,
         var idempotencyKey = $"{job.RunId:N}:runtime:1";
         var executionId = CreateDeterministicExecutionId(job.RunId, operationId);
         var deadline = timeProvider.GetUtcNow().AddSeconds(integrationsOptions.Value.DeadlineSeconds);
-        var registration = await progress.RegisterExternalExecutionAsync(new RegisterExternalExecutionRequest
+        var registrationRequest = new RegisterExternalExecutionRequest
         {
             ExecutionId = executionId.ToString(),
             RunId = job.RunId.ToString(),
@@ -302,7 +302,26 @@ public sealed class AiAgentRunConsumer(RunProgress.RunProgressClient progress,
             CorrelationId = job.CorrelationId,
             IdempotencyKey = idempotencyKey,
             DeadlineAt = deadline.ToString("O"),
-        }, OrchestratorHeaders(), OrchestratorDeadline(), token);
+        };
+        var registration = job.RuntimeType == "N8n"
+            ? await progress.ReconcileExternalExecutionAsync(registrationRequest, OrchestratorHeaders(), OrchestratorDeadline(), token)
+            : new RunProgressReply();
+        if (!registration.Accepted)
+        {
+            if (job.RuntimeType == "N8n")
+            {
+                var capabilities = await runtimes.ValidateConnectionAsync(new ValidateAgentRuntimeConnectionRequest
+                {
+                    OwnerUserId = job.OwnerUserId.ToString(),
+                    RuntimeConnectionId = job.RuntimeConnectionId.Value.ToString(),
+                    RuntimeType = job.RuntimeType,
+                }, IntegrationsHeaders(), OrchestratorDeadline(), token);
+                registrationRequest.CallbackContract = capabilities.CallbackContract;
+            }
+            registration = await progress.RegisterExternalExecutionAsync(registrationRequest,
+                OrchestratorHeaders(), OrchestratorDeadline(), token);
+        }
+        if (registration.Status is "Succeeded" or "Failed" or "Cancelled") return;
 
         AgentRuntimeExecutionReply reply;
         if (registration.AlreadyApplied)
@@ -318,6 +337,7 @@ public sealed class AiAgentRunConsumer(RunProgress.RunProgressClient progress,
                     DispatchEvidence = registration.ExternalDispatchState,
                     ExternalExecutionId = registration.ExternalExecutionId,
                     NextPollAt = registration.ExternalNextPollAt,
+                    AwaitingCallback = !string.IsNullOrEmpty(registration.CallbackCorrelationId),
                 };
             }
             else if (registration.ExternalExecutionStatus is "Succeeded" or "Failed" or "Cancelled"
@@ -361,6 +381,10 @@ public sealed class AiAgentRunConsumer(RunProgress.RunProgressClient progress,
                     Input = job.Input,
                     SystemPrompt = job.SystemPrompt,
                     DeadlineAt = deadline.ToString("O"),
+                    CallbackCorrelationId = registration.CallbackCorrelationId,
+                    ExecutionId = executionId.ToString(),
+                    CallbackKeyReference = registration.CallbackKeyReference,
+                    CallbackKeyVersion = registration.CallbackKeyVersion,
                 }, IntegrationsHeaders(), deadline.UtcDateTime, token);
             }
             catch (RpcException exception) when (exception.StatusCode is StatusCode.FailedPrecondition
@@ -396,6 +420,9 @@ public sealed class AiAgentRunConsumer(RunProgress.RunProgressClient progress,
         await ReportExternalAsync(job, executionId, reply.State, reply.DispatchEvidence,
             externalExecutionId, EmptyToNull(reply.Output), EmptyToNull(reply.SafeErrorCode),
             EmptyToNull(reply.SafeError), ParseTimestamp(reply.NextPollAt), token);
+        // Durable callback correlation and the Orchestrator deadline sweeper own this lifecycle.
+        // Acceptance is not completion; there is no polling or second webhook dispatch.
+        if (reply.AwaitingCallback) return;
         var pollAttempt = 0;
         while (reply.State is "Submitted" or "Running" && timeProvider.GetUtcNow() < deadline)
         {

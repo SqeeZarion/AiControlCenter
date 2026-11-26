@@ -25,6 +25,13 @@ builder.Services.AddPlatformAuthentication(builder.Configuration);
 builder.Services.AddPlatformAuthorization();
 builder.Services.AddOrchestratorApplication();
 builder.Services.AddOrchestratorInfrastructure(builder.Configuration);
+builder.Services.AddHostedService<N8nCallbackDeadlineWorker>();
+builder.Services.AddScoped<N8nCallbackKeyRing>();
+builder.Services.AddScoped<IN8nCallbackKeyResolver>(provider => provider.GetRequiredService<N8nCallbackKeyRing>());
+builder.Services.AddOptions<N8nCallbackOptions>()
+    .Bind(builder.Configuration.GetSection("AgentRuntimes:N8nAsync"))
+    .Validate(options => options.IsValid(), "Enabled n8n callbacks require owner/connection-scoped versioned key references.")
+    .ValidateOnStart();
 builder.Services.AddHealthChecks()
     .AddDbContextCheck<OrchestratorDbContext>("orchestrator-database", tags: ["ready"]);
 builder.Services.AddValidatorsFromAssemblyContaining<OrchestratorApiMarker>();
@@ -88,6 +95,7 @@ if (app.Environment.IsDevelopment())
 
 app.MapDefaultHealthEndpoints();
 app.MapAgentRunEndpoints();
+app.MapN8nCallbacks();
 app.MapGrpcService<RunProgressGrpcService>().AllowAnonymous();
 app.MapGet("/service-info", (IHostEnvironment environment) => Results.Ok(new
 {

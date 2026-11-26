@@ -273,7 +273,8 @@ internal sealed class HermesAgentRuntimeAdapter(IHttpClientFactory clients, Time
         new(true, false, false, false, false, false, true, "Hermes Runs API v1", reason);
 }
 
-internal sealed class N8nAgentRuntimeAdapter(IHttpClientFactory clients, TimeProvider timeProvider)
+internal sealed partial class N8nAgentRuntimeAdapter(IHttpClientFactory clients, TimeProvider timeProvider,
+    Microsoft.Extensions.Configuration.IConfiguration? configuration = null)
     : HttpAgentRuntimeAdapter(clients, timeProvider)
 {
     private const string ContractVersion = "aicontrolcenter.n8n-webhook.v1";
@@ -284,6 +285,7 @@ internal sealed class N8nAgentRuntimeAdapter(IHttpClientFactory clients, TimePro
         string? secret, CancellationToken cancellationToken)
     {
         using var document = JsonDocument.Parse(connection.ConfigurationJson);
+        if (N8nAsyncContract.IsAsync(connection)) return Task.FromResult(AsyncCapabilities(connection, secret));
         var contract = document.RootElement.TryGetProperty("contract", out var value) ? value.GetString() : null;
         var webhookPath = document.RootElement.TryGetProperty("webhookPath", out var pathValue)
             ? pathValue.GetString() : null;
@@ -318,6 +320,7 @@ internal sealed class N8nAgentRuntimeAdapter(IHttpClientFactory clients, TimePro
     public override async Task<AgentRuntimeStartResult> StartAsync(AgentRuntimeConnection connection, string? secret,
         AgentRuntimeStartRequest request, CancellationToken cancellationToken)
     {
+        if (N8nAsyncContract.IsAsync(connection)) return await StartAsyncV2(connection, secret, request, cancellationToken);
         using var document = JsonDocument.Parse(connection.ConfigurationJson);
         var path = document.RootElement.TryGetProperty("webhookPath", out var value) ? value.GetString() : null;
         if (!IsSafeRelativePath(path)) return new(AgentRuntimeExecutionState.Failed,

@@ -29,6 +29,7 @@ public sealed class AgentRuntimeExecutionGrpcService(AgentRuntimeConnectionServi
                 Available = true,
                 Code = "Available",
                 SupportsCancel = capabilities.SupportsCancel,
+                CallbackContract = capabilities.SupportsCallbacks ? capabilities.ContractVersion : "",
             };
         }
         catch (KeyNotFoundException)
@@ -68,7 +69,11 @@ public sealed class AgentRuntimeExecutionGrpcService(AgentRuntimeConnectionServi
                 new(owner, runId, request.StepSequence, request.OperationId, request.CorrelationId,
                     request.IdempotencyKey, request.Input,
                     string.IsNullOrWhiteSpace(request.SystemPrompt) ? null : request.SystemPrompt,
-                    deadline, null, null), context.CancellationToken);
+                    deadline, null, null,
+                    Guid.TryParse(request.ExecutionId, out var executionId) ? executionId : null,
+                    Guid.TryParse(request.CallbackCorrelationId, out var callbackId) ? callbackId : null,
+                    string.IsNullOrEmpty(request.CallbackKeyReference) ? null : request.CallbackKeyReference,
+                    request.CallbackKeyVersion > 0 ? request.CallbackKeyVersion : null), context.CancellationToken);
             return Map(result);
         }
         catch (Exception error) when (runtime == AgentRuntimeKind.N8n && !adapterEntered
@@ -163,6 +168,7 @@ public sealed class AgentRuntimeExecutionGrpcService(AgentRuntimeConnectionServi
         SafeErrorCode = result.SafeErrorCode ?? string.Empty,
         SafeError = result.SafeError ?? string.Empty,
         NextPollAt = result.NextPollAt?.ToString("O") ?? string.Empty,
+        AwaitingCallback = result.AwaitingCallback,
     };
     private static AgentRuntimeExecutionReply Map(AgentRuntimeStatusResult result) => new()
     {

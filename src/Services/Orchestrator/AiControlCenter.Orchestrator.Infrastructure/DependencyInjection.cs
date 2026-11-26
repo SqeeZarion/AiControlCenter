@@ -20,6 +20,8 @@ public static class DependencyInjection
                 npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "orchestrator")));
         services.AddScoped<IAgentRunRepository, AgentRunRepository>();
         services.AddScoped<IExternalExecutionRepository, ExternalExecutionRepository>();
+        services.AddScoped<IN8nCallbackRepository, N8nCallbackRepository>();
+        services.AddScoped<N8nCallbackApplicationService>();
         services.AddScoped<IOrchestratorUnitOfWork, OrchestratorUnitOfWork>();
 
         return services;

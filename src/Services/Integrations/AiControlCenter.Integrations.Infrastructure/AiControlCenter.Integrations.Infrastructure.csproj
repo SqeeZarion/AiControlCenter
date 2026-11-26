@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="..\..\..\..\docker\n8n\workflows\aicontrolcenter-n8n-webhook-v1.json" LogicalName="AiControlCenter.N8nWorkflow.v1.json" />
+    <EmbeddedResource Include="..\..\..\..\docker\n8n\workflows\aicontrolcenter-n8n-async-v2.json" LogicalName="AiControlCenter.N8nWorkflow.async.v2.json" />
     <ProjectReference Include="..\AiControlCenter.Integrations.Application\AiControlCenter.Integrations.Application.csproj" />
     <ProjectReference Include="..\AiControlCenter.Integrations.Domain\AiControlCenter.Integrations.Domain.csproj" />
   </ItemGroup>

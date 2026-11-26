@@ -47,6 +47,7 @@ service RunProgress {
   //Виконання повністю завершено
   rpc CompleteRun (CompleteRunRequest) returns (RunProgressReply);
   rpc RegisterExternalExecution (RegisterExternalExecutionRequest) returns (RunProgressReply);
+  rpc ReconcileExternalExecution (RegisterExternalExecutionRequest) returns (RunProgressReply);
   rpc ReportExternalExecution (ReportExternalExecutionRequest) returns (RunProgressReply);
 }
 
@@ -62,6 +63,7 @@ message RegisterExternalExecutionRequest {
   string correlation_id = 9;
   string idempotency_key = 10;
   string deadline_at = 11;
+  string callback_contract = 12;
 }
 
 message ReportExternalExecutionRequest {
@@ -150,6 +152,7 @@ message ValidateAgentRuntimeConnectionReply {
   bool available = 1;
   string code = 2;
   bool supports_cancel = 3;
+  string callback_contract = 4;
 }
 
 message StartAgentRuntimeRequest {
@@ -164,6 +167,10 @@ message StartAgentRuntimeRequest {
   string input = 9;
   string system_prompt = 10;
   string deadline_at = 11;
+  string callback_correlation_id = 12;
+  string execution_id = 13;
+  string callback_key_reference = 14;
+  int32 callback_key_version = 15;
 }
 
 message GetAgentRuntimeStatusRequest {
@@ -189,6 +196,7 @@ message AgentRuntimeExecutionReply {
   string safe_error_code = 5;
   string safe_error = 6;
   string next_poll_at = 7;
+  bool awaiting_callback = 8;
 }
 
 message InspectResumeSafetyRequest {
@@ -295,6 +303,10 @@ message RunProgressReply {
   string external_result = 10;
   string external_safe_error_code = 11;
   string external_safe_error = 12;
+  string callback_correlation_id = 13;
+  string callback_contract = 14;
+  string callback_key_reference = 15;
+  int32 callback_key_version = 16;
 }
 
 //Статуси кроку

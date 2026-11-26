@@ -46,7 +46,7 @@ namespace AiControlCenter.Services.IntegrationTests;
 
 // Production application entry points on real TCP Kestrel, real RabbitMQ and migrated PostgreSQL.
 // Real execution control/Admin API; only fixture DNS is bridged to the isolated container's random port.
-public sealed class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDisposable
+public sealed partial class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDisposable
 {
     private const string AdmissionMigration = "20261119224454_AddN8nDispatchAdmissions";
     private const string GrantMigration = "20261122162957_AddN8nExecutionGrants";
@@ -103,6 +103,10 @@ public sealed class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDisposable
             .WithEnvironment("N8N_SECURE_COOKIE", "false")
             .WithEnvironment("N8N_RUNNERS_ENABLED", "true")
             .WithEnvironment("N8N_RUNNERS_MODE", "internal")
+            .WithEnvironment("NODE_FUNCTION_ALLOW_BUILTIN", "crypto")
+            .WithEnvironment("N8N_BLOCK_ENV_ACCESS_IN_NODE", "false")
+            .WithEnvironment("AICC_N8N_CALLBACK_KEYS_JSON", JsonSerializer.Serialize(new Dictionary<string, Dictionary<string, string>>
+            { ["e2e-callback-key"] = new() { ["1"] = callbackSecret } }))
             .WithEnvironment("N8N_INSTANCE_OWNER_MANAGED_BY_ENV", "true")
             .WithEnvironment("N8N_INSTANCE_OWNER_EMAIL", "fixture@localhost.invalid")
             .WithEnvironment("N8N_INSTANCE_OWNER_FIRST_NAME", "Isolated")
@@ -111,9 +115,13 @@ public sealed class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDisposable
             .WithEnvironment("N8N_INSTANCE_OWNER_PASSWORD_HASH", "$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
             .WithResourceMapping(File.ReadAllBytes(Path.Combine(RepositoryRoot(),
                 "docker/n8n/workflows/aicontrolcenter-n8n-webhook-v1.json")), "/tmp/workflow.json")
+            .WithResourceMapping(File.ReadAllBytes(Path.Combine(RepositoryRoot(),
+                "docker/n8n/workflows/aicontrolcenter-n8n-async-v2.json")), "/tmp/async-workflow.json")
             .WithResourceMapping(JsonSerializer.SerializeToUtf8Bytes(new[]
             {
                 new { id = "AiCCN8nJwtV1", name = "AiControlCenter runtime webhook JWT v1", type = "jwtAuth",
+                    data = new { keyType = "passphrase", secret = signingSecret, algorithm = "HS256" } },
+                new { id = "AiCCN8nAsyncJwtV2", name = "AiControlCenter async webhook JWT v2", type = "jwtAuth",
                     data = new { keyType = "passphrase", secret = signingSecret, algorithm = "HS256" } },
             }), "/tmp/credentials.json")
             .WithResourceMapping(Encoding.UTF8.GetBytes(inspectionKey), "/tmp/inspection-key")
@@ -126,6 +134,7 @@ public sealed class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDisposable
     {
         Directory.CreateDirectory(temporaryDirectory);
         File.WriteAllText(Path.Combine(temporaryDirectory, "inspection.key"), inspectionKey);
+        File.WriteAllText(Path.Combine(temporaryDirectory, "callback.key"), callbackSecret);
         using (var rsa = RSA.Create(2048))
         {
             File.WriteAllText(PublicKeyPath, rsa.ExportSubjectPublicKeyInfoPem());
@@ -136,6 +145,8 @@ public sealed class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDisposable
         await N8nCommandAsync("import:credentials", "--input=/tmp/credentials.json");
         await N8nCommandAsync("import:workflow", "--input=/tmp/workflow.json");
         await N8nCommandAsync("publish:workflow", "--id=" + WorkflowId);
+        await N8nCommandAsync("import:workflow", "--input=/tmp/async-workflow.json");
+        await N8nCommandAsync("publish:workflow", "--id=AiCCN8nAsyncV2");
         var provisioned = await n8n.ExecAsync(["node", "-e", """
             const {DatabaseSync}=require('node:sqlite'), fs=require('node:fs'), crypto=require('node:crypto');
             const db=new DatabaseSync('/home/node/.n8n/database.sqlite');
@@ -180,6 +191,8 @@ public sealed class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDisposable
             settings["ConnectionStrings:IntegrationsDatabase"] = postgres.GetConnectionString();
             settings["DataProtection:KeysPath"] = Path.Combine(temporaryDirectory, "integrations-dp");
             settings["AgentRuntimes:AllowedHosts:0"] = N8nHost;
+            settings["AgentRuntimes:N8nAsync:Enabled"] = "true";
+            settings["AgentRuntimes:N8nAsync:CallbackUrl"] = $"http://host.docker.internal:{callbackRelayPort}/v1/agent-runtime-callbacks/n8n/v2";
             settings["InternalGrpc:ApiKey"] = workerKey;
             settings["AgentRuntimes:N8nVerification:Deployments:0:Endpoint"] = "http://" + N8nHost + ":5678";
             settings["AgentRuntimes:N8nVerification:Deployments:0:ApiKeyPath"] = Path.Combine(temporaryDirectory, "inspection.key");
@@ -204,7 +217,7 @@ public sealed class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDisposable
                     }
                     catch { socket.Dispose(); throw; }
                 },
-            });
+            }).AddHttpMessageHandler(() => new AcceptanceBarrier(this));
         });
         var controlPlane = Start<ControlPlaneApiMarker>(settings =>
         {
@@ -214,6 +227,14 @@ public sealed class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDisposable
         orchestrator = Start<OrchestratorApiMarker>(settings =>
         {
             settings["ConnectionStrings:OrchestratorDatabase"] = postgres.GetConnectionString();
+            settings["AgentRuntimes:N8nAsync:Enabled"] = "true";
+            settings["AgentRuntimes:N8nAsync:CallbackSecretPath"] = Path.Combine(temporaryDirectory, "callback.key");
+            settings["AgentRuntimes:N8nAsync:Connections:0:OwnerUserId"] = Guid.NewGuid().ToString();
+            settings["AgentRuntimes:N8nAsync:Connections:0:ConnectionId"] = Guid.NewGuid().ToString();
+            settings["AgentRuntimes:N8nAsync:Connections:0:KeyReference"] = "startup-placeholder-key";
+            settings["AgentRuntimes:N8nAsync:Connections:0:CurrentVersion"] = "1";
+            settings["AgentRuntimes:N8nAsync:Connections:0:Keys:0:Version"] = "1";
+            settings["AgentRuntimes:N8nAsync:Connections:0:Keys:0:SecretPath"] = Path.Combine(temporaryDirectory, "callback.key");
             settings["ControlPlane:GrpcAddress"] = controlPlane.GrpcAddress;
             settings["IntegrationsGrpc:Address"] = integrations.GrpcAddress;
         });
@@ -250,6 +271,7 @@ public sealed class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDisposable
             BaseAddress = new Uri(gateway.HttpAddress),
             Timeout = TimeSpan.FromSeconds(30),
         };
+        await StartCallbackRelayAsync();
     }
 
     [Fact]
@@ -614,6 +636,8 @@ public sealed class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         client?.Dispose();
+        releaseCallback.TrySetResult();
+        if (callbackRelay is not null) await callbackRelay.DisposeAsync();
         foreach (var host in Enumerable.Reverse(hosts)) await host.DisposeAsync();
         workerEvidence.Dispose();
         if (migrationServices is not null) await migrationServices.DisposeAsync();
@@ -652,7 +676,12 @@ public sealed class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDisposable
         public async Task<Consumption> WaitAsync(int count)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            while (completed.Count < count) await available.WaitAsync(timeout.Token);
+            while (completed.Count < count)
+            {
+                if (faults!.TryPeek(out var error))
+                    throw new InvalidOperationException($"Production consumer fault: {error.GetType().Name}; raw details suppressed.");
+                await available.WaitAsync(timeout.Token);
+            }
             return completed.ToArray()[count - 1];
         }
         public Task PreReceive(ReceiveContext context) => Task.CompletedTask;

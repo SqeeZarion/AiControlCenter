@@ -22,7 +22,9 @@ internal sealed class PostgresN8nDispatchAdmission(IServiceScopeFactory scopes, 
         if (request.OwnerUserId != connection.OwnerUserId || request.OwnerUserId == Guid.Empty
             || connection.RuntimeType != AgentRuntimeKind.N8n
             || string.IsNullOrWhiteSpace(request.IdempotencyKey) || request.IdempotencyKey.Length > 160
-            || request.CallbackUrl is not null || request.CallbackToken is not null)
+            || request.CallbackUrl is not null || request.CallbackToken is not null
+            || request.CallbackCorrelationId is not null && (!N8nAsyncContract.IsAsync(connection)
+                || request.CallbackCorrelationId == Guid.Empty || request.ExecutionId is null || request.ExecutionId == Guid.Empty))
             return new(AgentRuntimeExecutionState.Failed, AgentRuntimeDispatchEvidence.NotStarted,
                 null, null, "n8n_admission_invalid", "Invalid n8n admission binding.", null);
 
@@ -44,6 +46,9 @@ internal sealed class PostgresN8nDispatchAdmission(IServiceScopeFactory scopes, 
             request.SystemPrompt,
             deadline = request.DeadlineAt.ToUniversalTime(),
         })));
+        if (N8nAsyncContract.IsAsync(connection))
+            hash = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+            { hash, request.CallbackCorrelationId, request.ExecutionId, request.CallbackKeyReference, request.CallbackKeyVersion })));
         var claim = Guid.NewGuid();
         var now = timeProvider.GetUtcNow();
         int inserted;

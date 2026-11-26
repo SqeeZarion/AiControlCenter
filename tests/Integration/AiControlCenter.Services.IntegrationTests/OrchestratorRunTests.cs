@@ -596,7 +596,7 @@ public sealed class OrchestratorRunTests : IAsyncLifetime
     private async Task ClearAsync()
     {
         await using var connection = new NpgsqlConnection(postgres.GetConnectionString()); await connection.OpenAsync();
-        await using var command = new NpgsqlCommand("TRUNCATE orchestrator.external_executions, orchestrator.ai_provider_attempts, orchestrator.run_steps, orchestrator.agent_runs, orchestrator.\"OutboxMessage\", orchestrator.\"InboxState\", orchestrator.\"OutboxState\" RESTART IDENTITY", connection); await command.ExecuteNonQueryAsync();
+        await using var command = new NpgsqlCommand("TRUNCATE orchestrator.n8n_callback_receipts, orchestrator.external_executions, orchestrator.ai_provider_attempts, orchestrator.run_steps, orchestrator.agent_runs, orchestrator.\"OutboxMessage\", orchestrator.\"InboxState\", orchestrator.\"OutboxState\" RESTART IDENTITY", connection); await command.ExecuteNonQueryAsync();
     }
     private async Task<T?> ScalarAsync<T>(string sql)
     {
