@@ -1,5 +1,48 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## PASS — async v2 Compose application images — 2026-11-27
+
+Ізольований Compose project `aicc-async-img-92b5c7bf01` запустив реальні application images, зібрані з commit `2a466b6dca6b2f43958d8f7d7fef896f7eb17f70`, а не Kestrel test host. Запущені image IDs та revision/source labels звірено зі зібраними образами. Використано pinned n8n **2.47.5**, committed async v2 workflow, штатні JWT, signer, callback і Admin approval без тестових обходів; workflow детермінований, без AI та зовнішніх дій.
+
+| Сценарій | Фактичний результат через Gateway | Upstream executions усіх статусів у самому n8n |
+| --- | --- | --- |
+| Без override для v2 | **400 / `n8n_verification_not_configured`** | **0** |
+| V2 увімкнено лише в тестовому project, без grant | **400 / `n8n_execution_disabled_or_configuration_changed`** | **0** |
+| Після штатного Admin approval власного connection | Callback **202**; Run / Step / ExternalExecution — **Succeeded**; **1 receipt**, застосований один раз | **1** |
+
+**Обидві негативні спроби блокувалися під час створення агента через Gateway (`POST /api/control-plane/v1/agents`), до створення Run.** Це не відхилені Run requests і не докази виконання workflow у негативних сценаріях. Кількість **0 → 0 → 1** підтверджено за всіма статусами виконань цього workflow у власному SQLite-сховищі n8n, не лише за HTTP-викликами чи БД AiControlCenter.
+
+Успішний Run `751e7024-73b3-4ed2-91dd-7b8c5d7d9142`, Step `cbb75c91-0fb3-4562-b397-d7a7d8578e64`, ExternalExecution `3a1747a6-0226-6357-9337-081700d008ae`, upstream n8n execution **`1`**: усі три статуси **Succeeded**, persisted result `n8n async deterministic execution 1 completed` збігається з результатом execution. Зафіксовано один callback `POST /v1/agent-runtime-callbacks/n8n/v2` зі статусом **202**, один durable receipt та одне застосування результату. Callback ішов через Gateway без relay. Перевірено UTF-8 BOM (`EF BB BF`) у змонтованому файлі синтетичного callback key; persisted binding містить reference `compose-callback-key` і version `1`, без сирого ключа.
+
+### Запущені образи та health
+
+| Application service | Image ID |
+| --- | --- |
+| ControlPlane | `sha256:f652567fb0c7f7d684d189ffe4f5d1b7ff6e46e7e571c10e6c7d4ee508218d9f` |
+| Frontend | `sha256:2200a24d60c12b4441eb9df120a0c4c2c75f9d9bb5359e1fb70a650067f9e9d4` |
+| Gateway | `sha256:aa4d600d9f217ff5d48629d7513174796030fbe7d845d9ca4b980d570b140838` |
+| Identity | `sha256:8a4b63e27d52b21fb83a8eb35c12e694f3c19098735a62fea08eb491170a7ebb` |
+| Integrations | `sha256:0ec41d1933725611a0ad45f05bab84bb31df875ab37815e790dc577279333ea0` |
+| Orchestrator | `sha256:01c385295443a5d0ee590afe7f3d1a73a5c531fb135170b6e03b4e5ef9308578` |
+| Worker | `sha256:b69964dc8661ce8e868f86caaa5679f274d452058261117399a431c6b60b989e` |
+
+Мігратори використовували ті самі відповідні API images. Runtime image n8n: `sha256:23a62c47993d8888d4e9591fe53fed421767bdabf7cc8c8b3342884976e458bd`, версію **2.47.5** підтверджено також CLI. До зупинки всі **10 runtime-сервісів** (`frontend`, `gateway`, `identity-api`, `controlplane-api`, `orchestrator-api`, `integrations-api`, `worker-service`, `postgres`, `rabbitmq`, `n8n`) були **healthy**. Усі **6 jobs** завершилися з кодом **0**: `identity-data-protection-init`, `integrations-data-protection-init`, `identity-migrations`, `controlplane-migrations`, `orchestrator-migrations`, `integrations-migrations`.
+
+### Міграції та межі доказу
+
+Штатні Compose мігратори застосували міграції до **нової тестової PostgreSQL**, із перевіркою `__EFMigrationsHistory` у всіх чотирьох schemas:
+
+| Schema | Записів history | Остання підтверджена міграція |
+| --- | --- | --- |
+| `identity` | 3 | `20260823114857_AddRefreshSessions` |
+| `control_plane` | 4 | `20261112125228_AddAgentRuntimeSelection` |
+| `integrations` | 13 | `20261122162957_AddN8nExecutionGrants` |
+| `orchestrator` | 11 | `20261126150831_AddN8nAsyncCallbacks` |
+
+Integrations history також містить `20261119224454_AddN8nDispatchAdmissions`. Цей Compose smoke **не є upgrade-тестом попередньої схеми зі збереженими даними**: попередні populated-v1 upgrade та Kestrel/Testcontainers результати нижче залишаються окремими доказами. Новий запис фіксує вже виконаний Compose прогін; Docker, міграції, тести й Runs під час документування повторно не запускалися.
+
+Використано лише окремі тестові порти, мережі, нові volumes та синтетичні credentials, без основного `.env`. Після перевірки зупинено лише цей project; усі **5 тестових volumes збережено**, pre-existing контейнери незмінні. Model APIs не викликалися. Повний JSON-звіт, локальні абсолютні шляхи, ключі й токени до репозиторію не додаються. V2 лишається **disabled by default**, в основному стеку не активований. TOCTOU inspection GET → webhook POST не усунуто; exactly-once чи production readiness не заявляються. **Stage 5.1 partially completed.**
+
 ## P2 callback key normalization — 2026-11-26
 
 Початковий стан підтверджено: `feature/stage-5.1-runtime-adapters`, HEAD `50aee17cd8ae272b864efe4c369214d8454b87d9`, **25 modified / 19 untracked / 0 staged**, усі 44 попередні файли збережено. Scope цього проходу — лише BOM/line-ending normalization та її докази. **Stage 5.1 partially completed.**
@@ -79,7 +122,7 @@ GREEN нового сфокусованого прогону: **7/7 passed**, sk
 - До HTTP dispatch транзакційно зберігаються UUID correlation, owner/connection/execution/contract і **key reference + version**, без сирого ключа. Operator registry містить точні owner/connection mappings та retained mounted key files. Callback спершу дістає лише bounded correlation lookup hint, потім перевіряє HMAC timestamp+raw bytes виключно persisted key version. Глобальний/поточний fallback відсутній; payload IDs не обирають ключ. Поточна версія потрібна лише для нової реєстрації. n8n signer використовує operator key ring та server-bound reference/version із submission.
 - Worker спочатку виконує authenticated read-only `ReconcileExternalExecution`; лише відсутнє execution потребує current capabilities/grant і нової реєстрації. Submitted/v2 використовує збережений binding, terminal/ambiguous не запускається повторно. Новий dispatch завжди проходить чинний grant і durable admission. Revoke не відкликає вже прийнятий результат.
 - Незакомічену migration `AddN8nAsyncCallbacks` доповнено nullable key-reference/version columns і відповідними model/snapshot; без backfill та перенесення grants. Основну БД не мігровано.
-- Key/concurrency component tests: TCP Kestrel + реальна PostgreSQL, counting status transport; це не повний Gateway E2E. Accepted/revoke та обидва existing async E2E: production Kestrel Gateway/Identity JWT, RabbitMQ/Worker, PostgreSQL, реальний n8n 2.47.5 і справжній callback HMAC. Upgrade fixture бере upstream через production Integrations gRPC, а історичні rows явно записує на попередній schema. **Compose application images для нового v2 corrective pass не перевірено**; старий Compose PASS нижче не поширюється на ці зміни.
+- Key/concurrency component tests: TCP Kestrel + реальна PostgreSQL, counting status transport; це не повний Gateway E2E. Accepted/revoke та обидва existing async E2E: production Kestrel Gateway/Identity JWT, RabbitMQ/Worker, PostgreSQL, реальний n8n 2.47.5 і справжній callback HMAC. Upgrade fixture бере upstream через production Integrations gRPC, а історичні rows явно записує на попередній schema.
 - Sync v1 workflow і format його admission hash не змінені. V2 disabled by default; main stack, DB, credentials та volumes не використано. Model APIs, ручні Runs, staging/commit/push/PR/merge не виконувалися. TOCTOU inspection GET → webhook POST зберігається; exactly-once не заявляється.
 
 ### Фінальні нові перевірки corrective pass
