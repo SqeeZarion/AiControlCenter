@@ -1,5 +1,19 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## PASS — OpenClaw Gateway loopback execution PoC — 2026-11-29
+
+Цей запис документує попередній ізольований прогін, а не новий запуск під час оновлення документації. Project **`aicc-openclaw-local-a329f416`**, справжній OpenClaw **`2026.11.3`**, revision **`847611dcaa3bf0e2783335f961dd1fd0580e4d9f`**, official image **`ghcr.io/openclaw/openclaw@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b`**; image ID `sha256:1301d38ecf8de06316e58572c7ffb9573a3ce7a70f57758db0ffb6c9c0a9a7bc`.
+
+Pinned upstream-контракт: [WebSocket handshake](https://github.com/openclaw/openclaw/blob/847611dcaa3bf0e2783335f961dd1fd0580e4d9f/docs/gateway/protocol/handshake.md), [agent / agent.wait](https://github.com/openclaw/openclaw/blob/847611dcaa3bf0e2783335f961dd1fd0580e4d9f/docs/gateway/external-apps.md), [stock CLI authentication policy](https://github.com/openclaw/openclaw/blob/847611dcaa3bf0e2783335f961dd1fd0580e4d9f/src/gateway/call-device-auth.ts) і [local model endpoints](https://github.com/openclaw/openclaw/blob/847611dcaa3bf0e2783335f961dd1fd0580e4d9f/docs/gateway/local-models.md). Узгоджено **WebSocket protocol v4** через штатний CLI-клієнт із того самого Gateway container. Використано token-auth; неправильний синтетичний token відхилено з RPC `INVALID_REQUEST`, detail code **`AUTH_TOKEN_MISMATCH`**. Stock loopback CLI shared-secret path не вимагає device identity/pairing; pairing не вимикався конфігурацією, bypass-прапорців не додано.
+
+Gateway і локальний fixed-response backend працювали лише у project-private `internal` network без зовнішнього доступу: default IPv4 routes **0**, published ports **0**. Лише синтетичні credentials і новий тестовий volume; основний `.env`, домашній каталог, основні дані й Docker socket не монтувалися. Model routing — тільки локальний OpenAI-compatible endpoint, fallbacks порожні, tools вимкнено.
+
+Створено рівно один Run **`82b37c14-fc30-49cb-9eb2-593328d7dbfa`**: `agent` спочатку повернув **`accepted`**, потім **`ok / completed`** із текстом **`OPENCLAW_LOCAL_BACKEND_OK`**. Окремий `agent.wait` повернув terminal **`ok`**; його `terminalReceipt.runId` і `turnId`, фінальна відповідь початкового RPC та `terminalReply.text` узгоджуються з цим самим Run. Короткий wait до звільнення backend barrier повернув нетермінальний **`timeout`** — це закінчення очікування, не terminal timeout Run; повторного запуску не було.
+
+Локальний backend зафіксував **1 completion POST** (`/v1/chat/completions`), **0 catalog GET**, **0 tools**; реального модельного провайдера не викликали. Дві початкові init-спроби завершилися до будь-якого agent RPC через порядок зміни ownership нового volume; виправлено лише зовнішній fixture, без послаблення auth. Після PoC тестовий project зупинено, volume збережено, pre-existing containers незмінні.
+
+**Межі:** авторизація з окремого контейнера, pairing для non-loopback клієнта, шлях через адаптер AiControlCenter і Gateway/Worker E2E **не перевірялися**. `stopReason: stop` у завершеному Run **не є доказом окремого скасування/stop RPC**. Реальна LLM не тестувалася. OpenClaw у застосунку лишається **`Unsupported`**; production gates, n8n і Hermes не змінено. JSON evidence, токени та абсолютні локальні шляхи до Git не додаються. Docker, тести, міграції й Runs під час цього documentation-only проходу не перезапускалися. **Stage 5.1 partially completed.**
+
 ## Hermes owner-scoped execution approval — 2026-11-28
 
 Baseline підтверджено: `feature/stage-5.1-runtime-adapters`, HEAD `5067aa967b61e22c6aadad1c2b7a7ddd3dab33c3`, чисте дерево на старті. Це незакомічений implementation candidate для рев'ю. **Stage 5.1 partially completed.**
