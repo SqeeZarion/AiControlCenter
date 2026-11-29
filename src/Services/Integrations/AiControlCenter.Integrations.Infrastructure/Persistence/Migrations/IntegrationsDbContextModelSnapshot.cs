@@ -124,6 +124,37 @@ namespace AiControlCenter.Integrations.Infrastructure.Persistence.Migrations
                     b.ToTable("agent_runtime_connections", "integrations");
                 });
 
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.HermesExecutionGrant", b =>
+                {
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<Guid>("RuntimeConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("runtime_connection_id");
+
+                    b.Property<DateTimeOffset>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("approved_at");
+
+                    b.Property<string>("ConfigurationHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("configuration_hash");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.HasKey("OwnerUserId", "RuntimeConnectionId");
+
+                    b.HasIndex("RuntimeConnectionId");
+
+                    b.ToTable("hermes_execution_grants", "integrations");
+                });
+
             modelBuilder.Entity("AiControlCenter.Integrations.Domain.N8nDispatchAdmission", b =>
                 {
                     b.Property<Guid>("OwnerUserId")
@@ -494,6 +525,15 @@ namespace AiControlCenter.Integrations.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ux_provider_oauth_states_hash");
 
                     b.ToTable("provider_oauth_states", "integrations");
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.HermesExecutionGrant", b =>
+                {
+                    b.HasOne("AiControlCenter.Integrations.Domain.AgentRuntimeConnection", null)
+                        .WithMany()
+                        .HasForeignKey("RuntimeConnectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AiControlCenter.Integrations.Domain.N8nDispatchAdmission", b =>

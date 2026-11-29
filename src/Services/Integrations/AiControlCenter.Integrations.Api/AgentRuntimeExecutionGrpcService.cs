@@ -45,6 +45,10 @@ public sealed class AgentRuntimeExecutionGrpcService(AgentRuntimeConnectionServi
         {
             return new ValidateAgentRuntimeConnectionReply { Available = false, Code = error.Code };
         }
+        catch (HermesExecutionControlException error)
+        {
+            return new ValidateAgentRuntimeConnectionReply { Available = false, Code = error.Code };
+        }
         catch (InvalidOperationException)
         {
             return new ValidateAgentRuntimeConnectionReply
@@ -122,7 +126,7 @@ public sealed class AgentRuntimeExecutionGrpcService(AgentRuntimeConnectionServi
         if (string.IsNullOrWhiteSpace(request.ExternalExecutionId))
             throw new RpcException(new Status(StatusCode.InvalidArgument,
                 "External execution identifier is required."));
-        var resolved = await connections.ResolveAsync(owner, connectionId, runtime, context.CancellationToken);
+        var resolved = await connections.ResolveForObservationAsync(owner, connectionId, runtime, context.CancellationToken);
         return Map(await resolved.Adapter.GetStatusAsync(resolved.Connection, resolved.Secret,
             request.ExternalExecutionId, context.CancellationToken));
     }

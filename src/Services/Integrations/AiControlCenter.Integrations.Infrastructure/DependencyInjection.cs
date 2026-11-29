@@ -53,7 +53,9 @@ public static class DependencyInjection
                 // Response limits are enforced after bounded, explicit decompression in the adapter.
                 AutomaticDecompression = DecompressionMethods.None,
             });
-        services.AddScoped<IAgentRuntimeAdapter, HermesAgentRuntimeAdapter>();
+        services.AddScoped<HermesAgentRuntimeAdapter>();
+        services.AddScoped<IHermesExecutionControl, PostgresHermesExecutionControl>();
+        services.AddScoped<IAgentRuntimeAdapter, ControlledHermesAgentRuntimeAdapter>();
         services.AddScoped<N8nAgentRuntimeAdapter>();
         services.AddScoped<IN8nDispatchAdmission, PostgresN8nDispatchAdmission>();
         services.AddScoped(provider => new N8nWorkflowVerifier(provider.GetRequiredService<IHttpClientFactory>(),

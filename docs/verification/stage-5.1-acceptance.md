@@ -1,5 +1,79 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## Hermes owner-scoped execution approval — 2026-11-28
+
+Baseline підтверджено: `feature/stage-5.1-runtime-adapters`, HEAD `5067aa967b61e22c6aadad1c2b7a7ddd3dab33c3`, чисте дерево на старті. Це незакомічений implementation candidate для рев'ю. **Stage 5.1 partially completed.**
+
+### Реалізація та регресії
+
+- Новий AdminOnly `PUT /api/integrations/v1/agent-runtimes/{id}/hermes-execution` видає/відкликає persisted grant лише власному Hermes connection. Default deny, включно з legacy Healthy; foreign Admin — 404, Developer — 403. Grant містить owner/connection IDs, configuration binding hash та timestamps, без raw secret/Data Protection payload.
+- Endpoint/configuration/credential revision changes потребують нового approval; зміна A → B → A не відновлює старий grant. Selection через ControlPlane і реальний Start через Integrations перевіряють дозвіл незалежно. **VerifiedContract=false / Experimental=true** незмінні; `ControlledExecutionEnabled` не глобальна верифікація. Angular відображає лише server-derived дозвіл Hermes, без нової UI-функції видачі grant. n8n/OpenClaw conditions не змінено.
+- Незалежна PostgreSQL transaction із connection-row `FOR NO KEY UPDATE` серіалізує grant/revoke/edit та bounded dispatch. Committed revoke перемагає ще не допущений Start; уже допущений Start тримає lock до HTTP acceptance. Прийнятий Hermes execution може завершитися polling після revoke, без повторного Start. Missing migration/offline store — typed fail-closed. Нових retry, fallback, Resume, idempotency чи stop guarantees немає. [Runbook і точна race boundary](../architecture/agent-runtime-adapters.md#контрольований-допуск-hermes).
+- Migration **`20261126231249_AddHermesExecutionGrants`** додає окрему таблицю з composite owner/connection PK та FK Restrict, без автоматичних grants і без зміни n8n tables. Застосовано лише до disposable PostgreSQL. n8n migration fixture оновлює тільки очікуваний latest history (+ нова Hermes migration), не n8n execution behavior.
+
+Нові результати цього проходу, не попередні suites:
+
+| Набір | Фактичний результат |
+| --- | --- |
+| `HermesExecutionControlTests` | **12/12 passed**: default/legacy Healthy denial, persisted restart, owner/connection/runtime isolation, config/endpoint/credential A → B → A, 403/404 API authorization, queued/revoke barrier, admitted-lock/revoke overlap, missing migration/offline store, post-boundary Ambiguous, no secret in grant |
+| Focused Hermes + Worker + ExternalExecution + Integrations migrations | **34/34 passed**, skipped 0; включає ті самі 12 Hermes cases, не додаткові 12 |
+| Existing runtime adapter/connection unit regressions | **52/52 passed**, skipped 0; Hermes/n8n/OpenClaw |
+| Existing n8n control/admission component regressions | **18/18 passed**, skipped 0; тільки isolated PostgreSQL/synthetic transport, не новий real-n8n E2E |
+| Architecture boundaries | **3/3 passed** |
+| Angular agent-form regressions | **12/12 passed**, включно з Hermes approval/revoke та незмінними n8n/OpenClaw cases |
+| Release solution build | **0 warnings / 0 errors** |
+| Integrations EF pending-model CLI check | **none**, design-time synthetic unreachable connection; основна БД не використовувалася |
+| Angular production build | **passed у стандартному frontend Dockerfile**, окремий standalone production build не заявляється |
+
+Перший Hermes component прогін мав **10 passed / 1 failed** через duplicate display name у новій fixture, не через grant defect; fixture виправлено, додано lock-overlap case, фінальні 12/12 і 34/34 наведено вище. Перший focused Angular запуск виконав **0 tests** через sandbox EPERM під час Vitest temp rename; повтор із дозволеним temp access дав 12/12. Full backend/Angular suites цього проходу не запускалися й не підміняються попередніми результатами.
+
+### PASS — isolated Compose Gateway/Worker E2E, fixed-response Hermes
+
+Project **`aicc-hermes-app-1a2c924978`** запустив сім application images зі snapshot базового HEAD плюс явного manifest незакоміченого кандидата, не Kestrel/Testcontainers application hosts. Manifest hash `87a25dec0d0056cd679cf507c4705dadba06a01dcfc98f9f5456bdd6a9dfd6fe`; image revision/project/source labels звірено з actual containers. Hermes — справжній **v0.23.1**, official digest `sha256:276d44685c65c0cb2a25f190b63c65c8906f9dc76486fb1c05ae71b5826bda08`; local backend повертає `HERMES_LOCAL_BACKEND_OK`. Hermes/backend доступні лише у власній internal runtime network, без host ports/інтернет-egress. App network окрема; Gateway API доступний на тестовому localhost port. Усі credentials синтетичні, основний `.env` не завантажувався, n8n/Local Copilot services не запускалися.
+
+| Межа | HTTP та persisted результат | Upstream Runs у власному `runs_idempotency.db` Hermes, усі статуси |
+| --- | --- | --- |
+| До grant | Створення агента через Gateway — **400 / `hermes_execution_disabled_or_configuration_changed`**, до створення Run | **0** |
+| Admin approval | **200**; grant пережив реальний restart Integrations container; агент — **201**, Run — **202**; прийняте виконання спершу Running | **1** |
+| Committed revoke | **200**; новий вибір connection — **400**; queued та новий Run через вже збереженого агента завершилися Failed без upstream IDs; останній POST Run — **202**, а не synchronous HTTP rejection | **1** |
+
+Успішний Run **`6110c1c7-803a-4ab4-a715-549e2cf7ba0a`**, Step **`622cfb68-f64f-4a79-9e79-aa12ec007966`**, ExternalExecution **`92204393-e8b9-f855-bdf6-9143073be1a9`**, upstream **`run_daf91be520df4bcdbb21b772a3bba344`**: **Succeeded / Succeeded / Succeeded**, persisted result **`HERMES_LOCAL_BACKEND_OK`** однаковий у Run та ExternalExecution. Backend зафіксував **1 completion POST + 1 catalog GET**, tools **0**. Перед відповіддю backend бар'єр підтвердив Running; Admin revoke відбувся до її release, проте polling коректно завершив прийнятий execution. У БД AiControlCenter — 0 AI provider attempts, зовнішні модельні API не викликалися.
+
+Queued Run **`44c8b61c-e319-43a7-9018-2f6a104ff9d9`** створено після підтвердженого `docker pause` лише owned Worker і до revoke. RabbitMQ підтвердив дві deliveries (**ready=0, unacknowledged=2** через prefetch); ExternalExecution queued Run ще не існував. Лише після committed revoke виконано backend release та unpause. Queued Run/Step — Failed, ExternalExecution `51538136-016b-ef50-85af-c904037a140c` — Failed / `runtime_preflight_failed`, upstream null. Пізніший Run зі збереженого агента **`0ceb8eef-de81-468a-95c6-e764cea4adbc`** також Failed без upstream. Це детермінований OS-process barrier, не sleep-based припущення. Existing Worker marker `DispatchStarted` у негативному ExternalExecution не використовується як доказ upstream HTTP; відсутність нового upstream доведено історією самого Hermes **0 → 1 → 1**. Фінальний Worker backlog — **0 ready / 0 unacknowledged**.
+
+Actual application image IDs (скорочені): ControlPlane `398e143d0548`, Frontend `da5925131758`, Gateway `6eecb883cb2e`, Identity `84d9d0562b36`, Integrations `53ce3894d3a7`, Orchestrator `aaada1b80fbf`, Worker `19af9eb0e48b`. **11 runtime services healthy**, **7 init/migration jobs Exited (0)**; `20261126231249_AddHermesExecutionGrants` підтверджено в тестовій EF history. Це fresh-schema deployment, не upgrade основної БД. Після pause/unpause health одразу був stale/unhealthy; окрема read-only finalization дочекалася normal recovery і повторно звірила ті самі Run IDs, counts/result/backlog, без нового Run/dispatch.
+
+Перший disposable project `aicc-hermes-app-9608fe8e2b` **FAILED і не зараховується як PASS**: зовнішній harness помилково вимагав ready message замість prefetched delivery й зупинився з Worker paused. До continuation минув deadline Run `9adba418-9cbe-4c67-9d19-a39e12950f0e`; ExternalExecution `7363567d-09b8-1d51-ae44-a60cedae1e8d` залишився Ambiguous / `runtime_deadline_outcome_unknown`, upstream `run_9c1e56c7b39a43d6888408cfc7cee58c`. У тому fixture локальний backend отримав 2 completion requests; це не доказ single-request execution. Історія не змінювалася, Resume не виконувався. Виправлено тільки зовнішній test harness, production deadlines не подовжувалися; PASS вище належить свіжому незалежному fixture. Обидва projects зупинено без видалення їхніх volumes; pre-existing containers незмінні.
+
+**Не перевірено:** реальна LLM/платний provider, stop execution, production rollout або external runtime drift за незмінним endpoint. Hermes внутрішня поведінка provider retries не змінювалася й не контролюється grant. E2E harness/evidence JSON та synthetic credentials лишаються поза Git; нові component/authorization/barrier regressions — у репозиторії. Основний stack/DB/credentials/volumes, staging/commit/push/PR/merge не змінювалися. Default deny і **Stage 5.1 partially completed** збережено.
+
+### Файли кандидата та фінальні статичні перевірки
+
+Scoped C# whitespace verify, Prettier двох Angular файлів, `git diff --check` та conflict/secret-pattern/generated-artifact scans усіх modified і untracked файлів — PASS. Functional source hashes збігаються зі snapshot application images; після E2E додано тільки документацію. Фінально HEAD незмінний, **12 modified / 8 untracked / 0 staged**. Повний перелік 20 файлів:
+
+```text
+docs/architecture/agent-runtime-adapters.md
+docs/verification/stage-5.1-acceptance.md
+frontend/ai-control-center-angular/src/app/features/agents/agent-form.component.spec.ts
+frontend/ai-control-center-angular/src/app/features/agents/agent-form.component.ts
+src/Services/Integrations/AiControlCenter.Integrations.Api/AgentRuntimeConnectionEndpoints.cs
+src/Services/Integrations/AiControlCenter.Integrations.Api/AgentRuntimeExecutionGrpcService.cs
+src/Services/Integrations/AiControlCenter.Integrations.Api/IntegrationsExceptionHandler.cs
+src/Services/Integrations/AiControlCenter.Integrations.Application/AgentRuntimeConnectionService.cs
+src/Services/Integrations/AiControlCenter.Integrations.Application/HermesExecutionControl.cs
+src/Services/Integrations/AiControlCenter.Integrations.Domain/HermesExecutionGrant.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/DependencyInjection.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/HermesExecutionGrantConfiguration.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/Migrations/20261126231249_AddHermesExecutionGrants.Designer.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/Migrations/20261126231249_AddHermesExecutionGrants.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/Migrations/IntegrationsDbContextModelSnapshot.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/ControlledHermesAgentRuntimeAdapter.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/PostgresHermesExecutionControl.cs
+src/Services/Integrations/README.md
+tests/Integration/AiControlCenter.Services.IntegrationTests/HermesExecutionControlTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/N8nGatewayWorkerE2eTests.cs
+```
+
 ## PASS — Hermes v0.23.1 fixed-response execution PoC — 2026-11-27
 
 Ізольований project `aicc-hermes-local-bf0bc73633` використовував справжній Hermes **v0.23.1**, upstream commit `3b421578588243f920886e6fe79a6faa87ea026e`, та офіційний image `nousresearch/hermes-agent@sha256:276d44685c65c0cb2a25f190b63c65c8906f9dc76486fb1c05ae71b5826bda08`. Версію й commit підтверджено metadata самого runtime. Локальний backend повертав фіксовану відповідь; Hermes HTTP server не підмінявся fixture. Контейнери працювали в окремій internal network без виходу до інтернету, лише із синтетичними credentials, без основних даних, домашнього каталогу чи Docker socket. Зовнішні модельні API не викликалися.

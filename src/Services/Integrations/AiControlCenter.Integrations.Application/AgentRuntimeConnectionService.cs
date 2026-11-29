@@ -129,19 +129,39 @@ public sealed class AgentRuntimeConnectionService(
                 "Runtime endpoint no longer satisfies the deployment allowlist policy.");
         }
         if (connection.RuntimeType != expectedRuntime
-            || expectedRuntime != AgentRuntimeKind.N8n && connection.Status != AgentRuntimeConnectionStatus.Healthy)
+            || expectedRuntime is not (AgentRuntimeKind.N8n or AgentRuntimeKind.Hermes)
+                && connection.Status != AgentRuntimeConnectionStatus.Healthy)
             throw new InvalidOperationException("Runtime connection is not active for this owner and runtime.");
         var adapter = Adapter(expectedRuntime);
         var capabilities = await adapter.GetCapabilitiesAsync(connection, Unprotect(connection), cancellationToken);
+        if (expectedRuntime == AgentRuntimeKind.Hermes && !capabilities.ControlledExecutionEnabled)
+            throw new HermesExecutionControlException(capabilities.SafeReason);
         if (expectedRuntime == AgentRuntimeKind.N8n && !capabilities.ControlledExecutionEnabled)
             throw new N8nExecutionControlException(capabilities.SafeReason,
                 "n8n controlled execution is disabled or requires configuration verification.");
         if (connection.Status != AgentRuntimeConnectionStatus.Healthy)
             throw new InvalidOperationException("Runtime connection is not active for this owner and runtime.");
-        if (!capabilities.Configured || !capabilities.VerifiedContract || !capabilities.SupportsStart)
+        if (!capabilities.Configured || !ExecutionContractPermitted(connection, capabilities) || !capabilities.SupportsStart)
             throw new InvalidOperationException("Runtime adapter is not configured with a verified execution contract.");
         return (connection, adapter, Unprotect(connection));
     }
+
+    // Only observation of an already accepted Hermes run bypasses NEW-dispatch approval.
+    // Internal gRPC authentication, persisted owner/connection and endpoint policy remain mandatory.
+    public async Task<(AgentRuntimeConnection Connection, IAgentRuntimeAdapter Adapter, string? Secret)> ResolveForObservationAsync(
+        Guid ownerUserId, Guid connectionId, AgentRuntimeKind expectedRuntime, CancellationToken cancellationToken)
+    {
+        if (expectedRuntime != AgentRuntimeKind.Hermes)
+            return await ResolveAsync(ownerUserId, connectionId, expectedRuntime, cancellationToken);
+        var connection = await RequireAsync(connectionId, ownerUserId, false, cancellationToken);
+        endpointPolicy.Validate(connection.Endpoint);
+        if (connection.RuntimeType != expectedRuntime || connection.Status == AgentRuntimeConnectionStatus.Revoked)
+            throw new InvalidOperationException("Runtime connection is not active for this owner and runtime.");
+        return (connection, Adapter(expectedRuntime), Unprotect(connection));
+    }
+
+    private static bool ExecutionContractPermitted(AgentRuntimeConnection connection, AgentRuntimeCapabilities capabilities) =>
+        capabilities.VerifiedContract || connection.RuntimeType == AgentRuntimeKind.Hermes && capabilities.ControlledExecutionEnabled;
 
     private async Task ValidateHealthAsync(AgentRuntimeConnection connection, CancellationToken cancellationToken)
     {
@@ -167,7 +187,7 @@ public sealed class AgentRuntimeConnectionService(
                 experimentalHealth.CheckedAt);
             return;
         }
-        if (!capabilities.Configured || !capabilities.VerifiedContract)
+        if (!capabilities.Configured || !ExecutionContractPermitted(connection, capabilities))
         {
             connection.MarkHealth(capabilities.Configured
                 ? AgentRuntimeConnectionStatus.Unsupported : AgentRuntimeConnectionStatus.Unavailable,

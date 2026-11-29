@@ -29,6 +29,7 @@ public sealed partial class IntegrationsExceptionHandler(ILogger<IntegrationsExc
                 (StatusCodes.Status409Conflict, exception.Message),
             LocalCopilotManagementException localManagementError =>
                 (localManagementError.StatusCode, SafeLocalCopilotTitle(localManagementError.Code)),
+            HermesExecutionControlException => (StatusCodes.Status409Conflict, exception.Message),
             InvalidOperationException => (StatusCodes.Status409Conflict, exception.Message),
             _ => (0, string.Empty),
         };
@@ -61,6 +62,8 @@ public sealed partial class IntegrationsExceptionHandler(ILogger<IntegrationsExc
             details.Extensions["code"] = managementError.Code;
         if (exception is N8nExecutionControlException n8nError)
             details.Extensions["code"] = n8nError.Code;
+        if (exception is HermesExecutionControlException hermesError)
+            details.Extensions["code"] = hermesError.Code;
         await JsonSerializer.SerializeAsync(
             httpContext.Response.Body, details, cancellationToken: cancellationToken);
         return true;

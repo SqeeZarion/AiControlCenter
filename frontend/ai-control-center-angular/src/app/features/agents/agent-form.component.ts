@@ -133,10 +133,14 @@ export class AgentFormComponent implements OnInit {
     if (runtimeType === 'NativeOpenAI') return true;
     const runtime = this.runtimeCatalog().find((item) => item.runtimeType === runtimeType);
     if (runtimeType === 'N8n' && runtime?.status !== 'Healthy') return false;
+    const executionPermitted =
+      runtimeType === 'Hermes'
+        ? runtime?.status === 'Healthy' && runtime.capabilities.controlledExecutionEnabled === true
+        : runtime?.capabilities.verifiedContract === true;
     return (
       runtime?.status !== 'Unsupported' &&
       runtime?.capabilities.configured === true &&
-      runtime.capabilities.verifiedContract &&
+      executionPermitted &&
       runtime.capabilities.supportsStart
     );
   }

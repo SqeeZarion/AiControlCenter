@@ -210,6 +210,26 @@ describe('AgentFormComponent AI routing', () => {
     expect(fixture.componentInstance.runtimeSelectable('N8n')).toBe(false);
   });
 
+  it('requires server approval for Hermes without changing its experimental/unverified flags', async () => {
+    const fixture = TestBed.createComponent(AgentFormComponent);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.loading()).toBe(false));
+    const runtime = runtimeCatalog('Hermes', 'Healthy', true);
+    runtime.capabilities.verifiedContract = false;
+    runtime.capabilities.experimental = true;
+    runtime.capabilities.controlledExecutionEnabled = false;
+    fixture.componentInstance.runtimeCatalog.set([runtime]);
+    expect(fixture.componentInstance.runtimeSelectable('Hermes')).toBe(false);
+    runtime.capabilities.controlledExecutionEnabled = true;
+    fixture.componentInstance.runtimeCatalog.set([{ ...runtime }]);
+    expect(fixture.componentInstance.runtimeSelectable('Hermes')).toBe(true);
+    expect(runtime.capabilities.verifiedContract).toBe(false);
+    expect(runtime.capabilities.experimental).toBe(true);
+    runtime.capabilities.controlledExecutionEnabled = false;
+    fixture.componentInstance.runtimeCatalog.set([{ ...runtime }]);
+    expect(fixture.componentInstance.runtimeSelectable('Hermes')).toBe(false);
+  });
+
   it('offers an eligible Local Copilot CLI preset and auto-selects the only connection', async () => {
     const fixture = TestBed.createComponent(AgentFormComponent);
     fixture.detectChanges();

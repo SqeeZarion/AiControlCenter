@@ -10,6 +10,7 @@ public sealed record CreateAgentRuntimeConnectionRequest(AgentRuntimeKind Runtim
 public sealed record UpdateAgentRuntimeConnectionRequest(string DisplayName, string Endpoint,
     string? Secret, string ConfigurationJson, uint Version);
 public sealed record SetN8nExecutionPermissionRequest(bool Enabled, uint Version);
+public sealed record SetHermesExecutionPermissionRequest(bool Enabled, uint Version);
 
 public static class AgentRuntimeConnectionEndpoints
 {
@@ -39,6 +40,11 @@ public static class AgentRuntimeConnectionEndpoints
         group.MapPut("/{id:guid}/n8n-execution", async (Guid id,
             SetN8nExecutionPermissionRequest request, HttpContext context,
             IN8nExecutionControl control, CancellationToken token) => Results.Ok(
+                await control.SetAsync(UserId(context), id, request.Version, request.Enabled, token)))
+            .RequireAuthorization(SecurityPolicyNames.AdminOnly);
+        group.MapPut("/{id:guid}/hermes-execution", async (Guid id,
+            SetHermesExecutionPermissionRequest request, HttpContext context,
+            IHermesExecutionControl control, CancellationToken token) => Results.Ok(
                 await control.SetAsync(UserId(context), id, request.Version, request.Enabled, token)))
             .RequireAuthorization(SecurityPolicyNames.AdminOnly);
         group.MapDelete("/{id:guid}", async (Guid id, HttpContext context,
