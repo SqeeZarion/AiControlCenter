@@ -175,10 +175,11 @@ public sealed partial class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDis
             await migrator.MigrateAsync();
             var upgraded = (await db.Database.GetAppliedMigrationsAsync()).ToArray();
             Assert.Equal(previous.Append(AdmissionMigration).Append(GrantMigration)
-                .Append("20261126231249_AddHermesExecutionGrants"), upgraded);
+                .Append("20261126231249_AddHermesExecutionGrants")
+                .Append("20261129195611_AddOpenClawInternalBindings"), upgraded);
             Assert.True(await AdmissionTableExistsAsync());
             Assert.False(db.Database.HasPendingModelChanges());
-            output.WriteLine($"EF upgrade: {PreviousMigration} -> {AdmissionMigration} -> {GrantMigration} -> Hermes grants; table absent -> present; history +3; pending model changes=0.");
+            output.WriteLine($"EF upgrade: {PreviousMigration} -> {AdmissionMigration} -> {GrantMigration} -> Hermes grants -> internal OpenClaw tables; table absent -> present; history +4; pending model changes=0.");
         }
         await using (var db = new IdentityDbContext(Options<IdentityDbContext>("identity")))
             await db.Database.MigrateAsync();

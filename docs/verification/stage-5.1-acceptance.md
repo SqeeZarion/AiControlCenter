@@ -1,5 +1,155 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## OpenClaw P2 corrective — deadline-safe replay (new verification)
+
+Це окремий corrective pass після read-only review. На старті підтверджено `feature/stage-5.1-runtime-adapters`, HEAD `cda533c9aa529d2feb4d395ea22384bf8c6786f3`, **7 modified / 19 untracked / 0 staged**. Усі 26 шляхів і SHA-256 точно збіглися з фінальним review manifest. Попередні **64/64**, **16/16** і попередні E2E IDs у секції нижче залишаються історичними доказами, не результатами цього прогону.
+
+### Виправлена межа replay / new dispatch
+
+- Після перевірки форми/ідентифікаторів запиту runtime читає binding за owner, connection, execution/idempotency identity **до перевірки оригінального dispatch deadline**. Replay повторно звіряє owner, connection, execution, idempotency key і request hash. Невідповідний binding не розкриває upstream ID, результат або історичний код помилки.
+- Прострочений `OutcomeUnknown` зберігає **Ambiguous / OutcomeUnknown**. `Accepted` повертає **Submitted / TransportAccepted** і той самий upstream Run ID без нового `agent.wait`. Terminal binding повертає той самий статус, output або safe error. Усі ці шляхи є storage-only: **0 WSS connections / 0 agent / 0 agent.wait**, без claim, acceptance/completion writes чи зміни збереженої історії.
+- Якщо lookup підтвердив відсутність binding, прострочений запит отримує **Failed / NotStarted / `openclaw_deadline_expired`**; нового binding немає. Недоступний lookup повертає **Ambiguous / OutcomeUnknown**, зокрема `openclaw_store_unavailable`, а скасований lookup — `openclaw_binding_lookup_cancelled`: помилка читання не вважається доказом відсутності execution.
+- Deadline для нового dispatch перевіряється після lookup, після credential preparation, після handshake та безпосередньо перед `agent` після claim; cancellation token перевіряється перед надсиланням. Ін'єкція внутрішнього `TimeProvider` дозволяє детерміновано пересунути годинник на точних preparation barriers без sleeps. Якщо час сплив до claim — нового binding немає. Якщо claim уже закомічено — tombstone залишається `OutcomeUnknown`, повертається Ambiguous, **agent не надсилається**, повтор storage-only і не переписує історію.
+- Два відомі admission rejection codes, які фактичний store повертає **до INSERT** (`openclaw_credentials_unavailable`, `openclaw_connection_not_found`), зберігають попередню класифікацію NotStarted. Вони не прирівнюються до невідомого результату storage operation. Невизначена claim/persist помилка залишається fail-closed; retry, fallback або Resume не додаються.
+
+### Нові RED → GREEN докази
+
+`OpenClawReplayDeadlineTests` спочатку запущено на ще не виправленому runtime: **15 failed / 0 passed**. Причина — early deadline rejection до lookup. Після фіксу ті самі **15/15 passed**, skipped 0. Це unit/test-double доказ із повними лічильниками lookup, mutation, WSS, agent і agent.wait, не live generation:
+
+- `ExpiredUnknownBindingRetainsAmbiguityWithoutTransportOrMutation`;
+- `ExpiredAcceptedBindingRetainsUpstreamIdWithoutPollingOrMutation`;
+- `ExpiredTerminalBindingReturnsExactStoredResultWithoutMutation` — Succeeded, Failed, Cancelled, TimedOut, Ambiguous;
+- `ExpiredMissingBindingFailsTypedWithoutClaimOrTransport`;
+- `ExpiredMismatchedBindingDoesNotExposeHistory` — owner, connection, execution, key, content;
+- `UnavailableLookupCannotProveBindingAbsentOrExecutionNotStarted`;
+- `CancelledLookupCannotProveBindingAbsentOrExecutionNotStarted`.
+
+Окремий вузький PostgreSQL прогін — **12/12 passed** (11 нових cases + чинний missing-migration case). Реальні isolated PostgreSQL transactions підтвердили незмінність persisted binding до/після replay:
+
+- `ExpiredPersistedBindingReplaysWithoutTransportOrHistoryChanges` — OutcomeUnknown, Accepted, terminal Succeeded/Failed, 0 transport calls;
+- `ExpiredAbsentBindingCannotCreateClaimOrUseTransport` — binding відсутній до/після, 0 transport calls;
+- `ExpiredReplayCannotReadAnotherOwnerConnectionOrExecution` — 3 cases, історія не розкрита й не змінена;
+- `DeadlineExpiringAtPreparationBarrierNeverSendsAgent` — lookup, handshake, committed claim; керований годинник і точні callback/await barriers, не припущення за затримкою;
+- `MissingMigrationFailsClosedBeforeAnySocketOrStart` тепер також перевіряє Ambiguous / OutcomeUnknown для недоступного lookup.
+
+Перший повний integration прогін цього pass мав **25 passed / 1 failed**: existing credential-revoked-before-INSERT regression виявив надто консервативне OutcomeUnknown для відомої preflight-відмови. Runtime уточнено; очікування existing тесту не послаблено. Цей проміжний результат не зараховано як GREEN.
+
+Остаточний новий прогін:
+
+- Focused OpenClaw/unit/runtime: **79/79 passed**, skipped 0 (попередні 64 + 15 нових replay cases).
+- Focused integration: **26/26 passed**, skipped 0 — 23 OpenClaw foundation cases, 1 реальний transport E2E і 2 Integrations migration/model cases. Попередній n8n Gateway/Worker E2E до цієї selection не входив і повторним доказом тут не називається.
+- Release solution build: **0 warnings / 0 errors**. Integrations EF pending-model check: **no pending changes**. Architecture: **3/3 passed**.
+- Нових міграцій або змін model/snapshot немає; існуючі migration files/snapshot з попереднього кандидата не змінені.
+
+Команди нового focused прогону:
+
+```text
+dotnet test tests/Unit/AiControlCenter.Integrations.UnitTests -c Release --filter "FullyQualifiedName~OpenClaw|FullyQualifiedName~AgentRuntimeAdapterTests|FullyQualifiedName~AgentRuntimeConnectionServiceTests" --disable-build-servers
+dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests -c Release --filter "FullyQualifiedName~OpenClaw|FullyQualifiedName~IntegrationsMigrationTests.LatestToZeroToLatestPreservesADeployableSchema|FullyQualifiedName~IntegrationsMigrationTests.CurrentModelHasNoPendingChanges" --disable-build-servers
+dotnet build AiControlCenter.sln -c Release --no-restore --disable-build-servers
+dotnet ef migrations has-pending-model-changes --project src/Services/Integrations/AiControlCenter.Integrations.Infrastructure -c Release --no-build
+git diff --check
+```
+
+### Повторний transport E2E — PASS
+
+Новий isolated project **`aicc-oc-transport-90bd598673`** використав незмінний pinned OpenClaw **2026.11.3**, protocol v4, справжній WSS і штатно спарені device credentials з `operator.read/write`. Backend — лише локальна fixed-response fixture, без AI/tools/external providers. Це новий прогін, не повторне читання попереднього evidence JSON.
+
+- Internal request Run ID **`04e9360c-e67a-4d3b-be5b-45b61f6619ea`**; execution binding **`1092a5ea-9d27-47f7-ba92-e8816b4da27b`**.
+- Upstream Run **`7b9aa3457ed44414b68c4c51dc27da71`**. Після `accepted` ID закомічено, первинний сокет закрито. Нове з'єднання до release barrier отримало нетермінальний timeout/Submitted, після release — корельований terminal reply **`OPENCLAW_LOCAL_BACKEND_OK`**, binding **Terminal / Succeeded**.
+- Історія самого OpenClaw Gateway підтвердила **1 upstream Run** з тим самим ID; backend — **1 completion POST**, tools 0. Pinned canonical/Ed25519 interop знову **PASS**. Replay повернув збережений результат без другого Start.
+
+Це **internal transport E2E**, не Gateway/Worker E2E AiControlCenter і не Compose smoke зібраних application service images. Реальна LLM, stop та recovery після рестарту Gateway не перевірялися. Тестовий project зупинено без видалення його volumes. Основний stack/DB/credentials/volumes не змінювалися; зовнішні модельні API не викликалися.
+
+Порівняно з baseline цього pass змінено лише `OpenClawInternalRuntime.cs`, `OpenClawFoundationTests.cs`, цей acceptance-звіт та додано `OpenClawReplayDeadlineTests.cs`. Поточний кандидат містить попередні 26 файлів + 1 новий test file; повний актуальний список нижче. Міграції, Unsupported/production dispatch, Gateway/Worker/gRPC/Angular, n8n і Hermes не змінені цим фіксом. Staging/commit/push/PR/merge не виконувалися. **Stage 5.1 partially completed.**
+
+## PASS — internal OpenClaw protocol-v4 transport foundation — 2026-11-29
+
+Baseline: `feature/stage-5.1-runtime-adapters`, HEAD `cda533c9aa529d2feb4d395ea22384bf8c6786f3`, clean working tree before implementation. This is an uncommitted candidate for independent review, **not** activation of an OpenClaw execution adapter. The production `OpenClawAgentRuntimeAdapter`, its `Unsupported`/capabilities behavior and registration are unchanged. No Gateway, Worker, gRPC, Angular, n8n workflow/adapter or Hermes production code changed. The only existing n8n test adjustment is its expected **Integrations migration history** (+ the new OpenClaw migration), not its execution/gate semantics.
+
+### Internal boundary and safety
+
+- `OpenClawWebSocketSessionFactory` uses `ClientWebSocket`, protocol **4**, challenge-signed device authentication, `agent` and `agent.wait`. No CLI transport, pairing endpoint, bootstrap/Admin fallback, production adapter registration, approval, stop or Resume was added. Already-paired material is imported only through an internal component; onboarding/pairing in the fixture uses the pinned official SDK and exact host-side device approval **outside AiControlCenter**. Execution requests/hello require exactly `operator.read` + `operator.write` and role `operator`.
+- The private Ed25519 seed and device token are protected together with the existing Data Protection mechanism, purpose-bound to runtime/owner/connection/credential version. Credentials are versioned, encrypted at rest and endpoint/configuration-revision bound. Observation uses the version frozen in the execution binding, with no current-version or bootstrap fallback. Revoked/missing material fails closed. The execution container receives a separate mount containing only paired device material and test DB/barrier settings, **not** the pairing bootstrap token or backend provider credential.
+- Existing server allowlisting is retained. An allowlisted `https://` connection endpoint is converted to **WSS**, never plaintext WS. TLS uses normal certificate/hostname validation, or an explicit SHA-256 certificate pin **plus hostname and certificate validity checks**. The dedicated HTTP handler disables inherited proxies, redirects and decompression; WS compression is not enabled. Defaults: connect 10 s, whole handshake 10 s, each complete RPC (send + all frames/fragments/events) 10 s; no per-chunk deadline reset. Message cap 262,144 bytes, JSON depth 32, at most 256 frames per RPC, result limit 4,000 characters with typed rejection rather than truncation. Raw frames/errors, tokens and private identity are not logged or returned.
+- A PostgreSQL unique owner/connection/execution and idempotency binding commits an `OutcomeUnknown` tombstone **before any possible agent frame send**, independently of a caller transaction. Only the claim winner can send. Accepted upstream Run ID is persisted before returning `Submitted / TransportAccepted`. Lost acceptance/persist, uncertain dispatch and mismatched receipts never cause a second `agent`; there is no claim expiry/stealing, retry, fallback or Resume. Concurrent duplicates reuse durable state or return Ambiguous; changed content conflicts.
+- With a stored upstream ID, a new socket calls only `agent.wait` for that ID. A wait `timeout` without a terminal receipt remains Submitted. `terminalReceipt.runId` is correlated with the stored ID; `turnId` is separately validated/persisted, **not assumed interchangeable with runId**. Visible correlated `terminalReply` supplies the result. Missing/oversized text and mismatched identifiers have safe typed outcomes. Terminal result updates use a bounded PostgreSQL row lock and cannot overwrite an existing terminal result.
+- Migration **`20261129195611_AddOpenClawInternalBindings`** adds only Integrations `openclaw_device_credentials` and `openclaw_execution_bindings`, with unique constraints and connection FKs using Restrict. It does not populate credentials/grants or change existing runtime flags. Applied only in isolated test databases. Upgrade from `20261126231249_AddHermesExecutionGrants` preserves the persisted legacy connection; new tables start empty. No schema change was applied to the main database.
+
+### Fresh verification in this implementation pass
+
+| Check                                                                                                                          | Actual result                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Focused unit: `OpenClawProtocolTests`, `AgentRuntimeAdapterTests`, `AgentRuntimeConnectionServiceTests`                        | **64/64 passed**, skipped 0 (13 new protocol cases included, not additional 13)                                                                                                                                                                                     |
+| Final focused integration: `OpenClaw*`, Integrations latest→zero→latest/model checks and n8n Gateway/Worker compatibility case | **16/16 passed**, skipped 0; includes 12 foundation cases, 1 real OpenClaw transport E2E, 2 migration cases and 1 existing n8n E2E                                                                                                                                  |
+| Parallel independent instances                                                                                                 | `ParallelIndependentInstancesCommitExactlyOneClaimBeforeStart`: shared real PostgreSQL, independent service providers and handshake barrier; exactly one Start/claim                                                                                                |
+| Unknown acceptance / restart                                                                                                   | `AcceptedButLostPersistIsUnknownAcrossRestartAndCannotSendAgain`: fault-injected acceptance-persist failure, fresh provider reads the retained tombstone; one Start. This is not an OS-process-crash test                                                           |
+| Independent transaction                                                                                                        | `CommittedClaimSurvivesCallerRollbackAndReplaysWithoutStart`: outer transaction rolls back, tombstone survives, no second Start                                                                                                                                     |
+| Recovery / timeout / receipt                                                                                                   | `StoredRunIdUsesNewReadOnlySessionTimeoutThenTerminalAndReplay`, `MismatchedReceiptBecomesDurableAmbiguousNeverSuccessOrRedispatch`: no repeated Start; immutable stored terminal result                                                                            |
+| Credentials                                                                                                                    | `EncryptedVersionedMaterialDoesNotFallbackAndUnavailableCredentialsCannotStart`, `RevokedPinnedVersionCannotUseNewCredentialOrStartAgain`, `CredentialsRevokedDuringHandshakeAreRejectedBeforeAgentOrClaim`: no fallback, unavailable credentials do not send agent |
+| Other foundation regressions                                                                                                   | Content conflict/owner/connection isolation, missing migration, legacy upgrade and unchanged production Unsupported adapter all passed                                                                                                                              |
+| Release solution build                                                                                                         | **Passed, 0 warnings / 0 errors**                                                                                                                                                                                                                                   |
+| Integrations EF `has-pending-model-changes`                                                                                    | **No changes**                                                                                                                                                                                                                                                      |
+
+Final dependency architecture check: **3/3 passed**, skipped 0. Final diff/whole-candidate checks: 26 files, no whitespace/conflict/credential-pattern/generated-artifact findings, and the candidate list below matches Git exactly.
+
+Commands used (local `rtk` passthrough wrapper; no model API calls):
+
+```text
+dotnet test tests/Unit/AiControlCenter.Integrations.UnitTests -c Release --filter "FullyQualifiedName~OpenClaw|FullyQualifiedName~AgentRuntimeAdapterTests|FullyQualifiedName~AgentRuntimeConnectionServiceTests"
+dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests -c Release --filter "FullyQualifiedName~OpenClaw|FullyQualifiedName~IntegrationsMigrationTests.LatestToZeroToLatestPreservesADeployableSchema|FullyQualifiedName~IntegrationsMigrationTests.CurrentModelHasNoPendingChanges|FullyQualifiedName~N8nGatewayWorkerE2eTests.AdminScopedGrantRevocationAndQueuedWorkerKeepOneJwtAuthenticatedN8nExecution"
+dotnet build AiControlCenter.sln -c Release --no-restore --disable-build-servers
+dotnet ef migrations has-pending-model-changes --project src/Services/Integrations/AiControlCenter.Integrations.Infrastructure -c Release --no-build
+git diff --check
+```
+
+Two earlier fixture failures are **not** counted as passes: a child-publish output-pipe hang (test watchdog extended to cover pipe completion and build servers disabled), and an initial execution-container UID mismatch reading synthetic paired material (changed to the paired-material owner UID). A later upgrade assertion compared an in-memory 100 ns timestamp with PostgreSQL microsecond precision; corrected to compare persisted rows on both sides. That run was **14 passed / 1 failed**, superseded by the fresh **16/16** final run. These were test-fixture defects, not upstream execution proofs.
+
+### Real WSS transport E2E evidence
+
+Final project **`aicc-oc-transport-cbd6e2e319`**: genuine OpenClaw **2026.11.3**, revision `847611dcaa3bf0e2783335f961dd1fd0580e4d9f`, pinned official image `ghcr.io/openclaw/openclaw@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b`. Gateway, official SDK pairing client, compiled .NET transport probe, PostgreSQL and fixed-response backend use separate containers in a new **internal** Compose network, no host ports/shared network namespace/Docker socket/main data. New owned volumes were retained after stopping this project. Bootstrap credentials exist only in the external test-onboarding fixture, not the execution client's mount.
+
+- Internal request Run ID **`b721a7ea-a55e-4f5b-9dad-5e5d0edf3304`**, execution binding ID **`bb32317c-78cd-45be-a208-296236f1d10d`**. These identify a transport test request/binding, **not a created AiControlCenter Gateway Run/Step**.
+- Upstream Run **`7cc128475d9d4cc199f6962c441ed5c6`**: `agent → accepted`, committed binding `Accepted`, returned `Submitted`. The first socket was closed. Backend barrier proved one pending completion before a new socket's nonterminal `agent.wait timeout`; state remained Submitted. After release, a new connection read terminal `ok`, correlated receipt/visible reply **`OPENCLAW_LOCAL_BACKEND_OK`**, persisted binding **Terminal / Succeeded**. Receipt turn ID in this fixture happened to equal its run ID; a separate regression accepts a different valid turn ID and rejects a changed one.
+- The official Gateway's own SQLite execution-identity history (read-only **test evidence only**, not an application recovery interface) confirmed **one distinct upstream Run**, matching the stored ID. Backend confirmed **one completion POST, zero tools**. Replaying the internal request returned the stored result, with no second agent/Run/completion.
+- **Ed25519 interop PASS:** BouncyCastle.Cryptography **2.7.0** signatures from .NET were verified by Node's independent crypto implementation; canonical bytes matched `buildDeviceAuthPayloadV3` imported from the pinned official image. The real challenge-signed handshake also succeeded with the paired device token. Private material and signature payload were not printed.
+
+Pinned contract sources: [device-auth v3 canonical payload](https://github.com/openclaw/openclaw/blob/847611dcaa3bf0e2783335f961dd1fd0580e4d9f/packages/gateway-client/src/device-auth.ts), [v4 handshake](https://github.com/openclaw/openclaw/blob/847611dcaa3bf0e2783335f961dd1fd0580e4d9f/docs/gateway/protocol/handshake.md), [agent / agent.wait and terminal result](https://github.com/openclaw/openclaw/blob/847611dcaa3bf0e2783335f961dd1fd0580e4d9f/docs/gateway/external-apps.md).
+
+**Limits:** this is internal transport E2E with a real runtime and synthetic fixed-response backend, **not AiControlCenter Gateway/Worker E2E or a Compose smoke of built application service images**. No real LLM, external provider, stop, Resume, approval or recovery after Gateway process restart was tested or enabled. No exactly-once claim. Fault-injected acceptance-persist loss is not real process-crash evidence. Production OpenClaw remains **Unsupported**; no public device-onboarding or dispatch route is exposed. Main stack/database/credentials/volumes and all model APIs were untouched; no staging/commit/push/PR/merge. **Stage 5.1 partially completed.**
+
+Candidate files (current 27 after the deadline P2 corrective pass, including untracked; no evidence JSON or synthetic credentials belong in Git):
+
+```text
+Directory.Packages.props
+docs/verification/stage-5.1-acceptance.md
+src/Services/Integrations/AiControlCenter.Integrations.Domain/OpenClawDeviceCredential.cs
+src/Services/Integrations/AiControlCenter.Integrations.Domain/OpenClawExecutionBinding.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/AiControlCenter.Integrations.Infrastructure.csproj
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/OpenClawConfiguration.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/Migrations/20261129195611_AddOpenClawInternalBindings.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/Migrations/20261129195611_AddOpenClawInternalBindings.Designer.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/Migrations/IntegrationsDbContextModelSnapshot.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Properties/AssemblyInfo.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawContracts.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawDeviceProof.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawEndpoint.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawInternalRuntime.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawProtocol.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawStateStore.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawWebSocketSession.cs
+tests/Fixtures/AiControlCenter.OpenClawTransportProbe/AiControlCenter.OpenClawTransportProbe.csproj
+tests/Fixtures/AiControlCenter.OpenClawTransportProbe/Program.cs
+tests/Fixtures/OpenClawTransport/setup.mjs
+tests/Fixtures/OpenClawTransport/backend.mjs
+tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj
+tests/Integration/AiControlCenter.Services.IntegrationTests/N8nGatewayWorkerE2eTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawFoundationTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawTransportE2eTests.cs
+tests/Unit/AiControlCenter.Integrations.UnitTests/OpenClawProtocolTests.cs
+tests/Unit/AiControlCenter.Integrations.UnitTests/OpenClawReplayDeadlineTests.cs
+```
+
 ## PASS — OpenClaw Gateway loopback execution PoC — 2026-11-29
 
 Цей запис документує попередній ізольований прогін, а не новий запуск під час оновлення документації. Project **`aicc-openclaw-local-a329f416`**, справжній OpenClaw **`2026.11.3`**, revision **`847611dcaa3bf0e2783335f961dd1fd0580e4d9f`**, official image **`ghcr.io/openclaw/openclaw@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b`**; image ID `sha256:1301d38ecf8de06316e58572c7ffb9573a3ce7a70f57758db0ffb6c9c0a9a7bc`.
