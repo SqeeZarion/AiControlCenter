@@ -10,7 +10,7 @@ using Microsoft.Extensions.Options;
 namespace AiControlCenter.Integrations.Api;
 
 public sealed class AgentRuntimeExecutionGrpcService(AgentRuntimeConnectionService connections,
-    IOptions<InternalGrpcOptions> options) : AgentRuntimeExecution.AgentRuntimeExecutionBase
+    IOptions<InternalGrpcOptions> options, IOpenClawExecutionRecovery recovery) : AgentRuntimeExecution.AgentRuntimeExecutionBase
 {
     public override async Task<ValidateAgentRuntimeConnectionReply> ValidateConnection(
         ValidateAgentRuntimeConnectionRequest request, ServerCallContext context)
@@ -126,10 +126,24 @@ public sealed class AgentRuntimeExecutionGrpcService(AgentRuntimeConnectionServi
         if (string.IsNullOrWhiteSpace(request.ExternalExecutionId))
             throw new RpcException(new Status(StatusCode.InvalidArgument,
                 "External execution identifier is required."));
+        if (runtime == AgentRuntimeKind.OpenClaw)
+            return Map(await recovery.ObserveAsync(new(owner, connectionId, ParseExecutionId(request.ExecutionId), runtime),
+                request.ExternalExecutionId, context.CancellationToken));
         var resolved = await connections.ResolveForObservationAsync(owner, connectionId, runtime, context.CancellationToken);
         return Map(await resolved.Adapter.GetStatusAsync(resolved.Connection, resolved.Secret,
             request.ExternalExecutionId, context.CancellationToken));
     }
+
+    public override async Task<AgentRuntimeExecutionReply> ReadPersistedExecution(ReadPersistedAgentRuntimeExecutionRequest request,
+        ServerCallContext context)
+    {
+        Authenticate(context);
+        var (owner, connectionId, runtime) = Parse(request.OwnerUserId, request.RuntimeConnectionId, request.RuntimeType);
+        return Map(await recovery.ReadAsync(new(owner, connectionId, ParseExecutionId(request.ExecutionId), runtime), context.CancellationToken));
+    }
+
+    private static Guid ParseExecutionId(string value) => Guid.TryParse(value, out var id) && id != Guid.Empty ? id
+        : throw new RpcException(new Status(StatusCode.InvalidArgument, "A valid local execution identifier is required."));
 
     public override async Task<AgentRuntimeExecutionReply> Cancel(CancelAgentRuntimeRequest request,
         ServerCallContext context)
@@ -188,7 +202,7 @@ public sealed class AgentRuntimeExecutionGrpcService(AgentRuntimeConnectionServi
     {
         var supplied = Encoding.UTF8.GetBytes(context.RequestHeaders.GetValue("x-worker-api-key") ?? string.Empty);
         var expected = Encoding.UTF8.GetBytes(options.Value.ApiKey);
-        if (supplied.Length != expected.Length || !CryptographicOperations.FixedTimeEquals(supplied, expected))
+        if (expected.Length == 0 || supplied.Length != expected.Length || !CryptographicOperations.FixedTimeEquals(supplied, expected))
             throw new RpcException(new Status(StatusCode.Unauthenticated, "Worker authentication failed."));
     }
 }

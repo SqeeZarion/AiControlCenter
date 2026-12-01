@@ -303,7 +303,7 @@ public sealed class AiAgentRunConsumer(RunProgress.RunProgressClient progress,
             IdempotencyKey = idempotencyKey,
             DeadlineAt = deadline.ToString("O"),
         };
-        var registration = job.RuntimeType == "N8n"
+        var registration = job.RuntimeType is "N8n" or "OpenClaw"
             ? await progress.ReconcileExternalExecutionAsync(registrationRequest, OrchestratorHeaders(), OrchestratorDeadline(), token)
             : new RunProgressReply();
         if (!registration.Accepted)
@@ -328,7 +328,27 @@ public sealed class AiAgentRunConsumer(RunProgress.RunProgressClient progress,
         {
             if (DateTimeOffset.TryParse(registration.ExternalDeadlineAt, out var persistedDeadline))
                 deadline = persistedDeadline;
-            if (registration.ExternalExecutionStatus is "Submitted" or "Running"
+            if (job.RuntimeType == "OpenClaw" && registration.ExternalExecutionStatus is not
+                ("Succeeded" or "Failed" or "Cancelled" or "TimedOut" or "Ambiguous"))
+            {
+                // Recover by local identity, never by repeating Start after a lost acceptance reply.
+                try
+                {
+                    reply = await runtimes.ReadPersistedExecutionAsync(new ReadPersistedAgentRuntimeExecutionRequest
+                    {
+                        OwnerUserId = job.OwnerUserId.ToString(),
+                        RuntimeConnectionId = job.RuntimeConnectionId.Value.ToString(),
+                        RuntimeType = job.RuntimeType,
+                        ExecutionId = executionId.ToString(),
+                    }, IntegrationsHeaders(), OrchestratorDeadline(), token);
+                    if (!string.IsNullOrEmpty(registration.ExternalExecutionId) && !string.IsNullOrEmpty(reply.ExternalExecutionId)
+                        && registration.ExternalExecutionId != reply.ExternalExecutionId)
+                        reply = OpenClawRecoveryUnknown("openclaw_recovery_id_conflict", registration.ExternalExecutionId);
+                }
+                catch (RpcException)
+                { reply = OpenClawRecoveryUnknown("openclaw_recovery_unavailable", registration.ExternalExecutionId); }
+            }
+            else if (registration.ExternalExecutionStatus is "Submitted" or "Running"
                 && !string.IsNullOrWhiteSpace(registration.ExternalExecutionId))
             {
                 reply = new AgentRuntimeExecutionReply
@@ -396,6 +416,13 @@ public sealed class AiAgentRunConsumer(RunProgress.RunProgressClient progress,
                 await Fail(job, "Runtime preflight rejected the execution.", token);
                 return;
             }
+            catch (RpcException) when (job.RuntimeType == "OpenClaw")
+            {
+                // Keep the persisted Dispatching checkpoint. A later broker delivery can only READ it.
+                // Do not terminalize the Run before reconciliation, and never repeat Start on redelivery.
+                throw new RpcException(new Status(StatusCode.Unavailable,
+                    "OpenClaw acceptance reply unavailable; redelivery must reconcile persisted execution."));
+            }
             catch (RpcException)
             {
                 await ReportExternalAsync(job, executionId, "Ambiguous", "OutcomeUnknown", null, null,
@@ -438,6 +465,7 @@ public sealed class AiAgentRunConsumer(RunProgress.RunProgressClient progress,
                     RuntimeConnectionId = job.RuntimeConnectionId.Value.ToString(),
                     RuntimeType = job.RuntimeType,
                     ExternalExecutionId = externalExecutionId!,
+                    ExecutionId = executionId.ToString(),
                 }, IntegrationsHeaders(), deadline.UtcDateTime, token);
             }
             catch (RpcException) when (!token.IsCancellationRequested && timeProvider.GetUtcNow() < deadline)
@@ -484,6 +512,15 @@ public sealed class AiAgentRunConsumer(RunProgress.RunProgressClient progress,
         await ReportStep(job, RunStepProgressStatus.Failed, reason, token);
         await Fail(job, reason, token);
     }
+
+    private static AgentRuntimeExecutionReply OpenClawRecoveryUnknown(string code, string externalId) => new()
+    {
+        State = "Ambiguous",
+        DispatchEvidence = "OutcomeUnknown",
+        ExternalExecutionId = externalId,
+        SafeErrorCode = code,
+        SafeError = "OpenClaw execution history is unknown; Start, retry and fallback are blocked.",
+    };
 
     private async Task ReportExternalAsync(ExecuteAiAgentRunV1 job, Guid executionId, string status,
         string dispatchState, string? externalId, string? result, string? code, string? error,

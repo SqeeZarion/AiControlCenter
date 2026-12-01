@@ -8,6 +8,26 @@ Stage 5.1 додає єдиний versioned контракт делегован�
 
 `NativeOpenAI` — історична назва persisted enum. У UI він називається **Native Worker** і означає чинний Stage 5 шлях через Worker та owner-scoped provider routes; це не прямий виклик OpenAI.
 
+## Внутрішнє відновлення OpenClaw — без допуску нового dispatch
+
+OpenClaw залишається **Unsupported**: production adapter не рекламує `SupportsStart`, вибір connection та публічний Start закриті. Внутрішня observation/recovery capability не є approval, pairing, stop або Resume і не змінює n8n/Hermes.
+
+Authenticated Worker → Integrations `ReadPersistedExecution` приймає тільки локальний execution ID та owner/connection/runtime identity. API key перевіряється до читання; у PostgreSQL звіряються connection owner/runtime та точний binding `(owner, connection, execution)`. Це storage-only шлях із власним скінченним DB deadline: **не створює binding, не читає credentials/prompt, не відкриває WSS, не викликає agent/agent.wait**. Accepted повертає Submitted і збережений upstream ID; Terminal — збережений результат/safe error. OutcomeUnknown, відсутня історія або недоступне сховище повертають Ambiguous, ніколи дозвіл повторити Start. Відкликана connection не стирає право на читання власної історії.
+
+Якщо Start response загублено після можливого надсилання, Worker залишає durable Dispatching checkpoint та fault поточної доставки замість передчасного terminal failure. При наступній доставці спочатку звіряється Orchestrator registration, а потім читається Integrations binding за тим самим локальним execution ID — **Start не повторюється**. Accepted upstream ID зберігається в ExternalExecution до observation. `GetStatus` для OpenClaw додатково вимагає цей локальний execution ID і збіг очікуваного upstream ID; лише після звірки можливий новий WSS для `agent.wait` того самого Run. Terminal binding не відкриває WSS. Нетермінальний wait timeout лишається нетермінальним; сплив загального execution deadline без доведеного результату не відкриває redispatch.
+
+Збережений terminal ExternalExecution/Run має пріоритет над пізніми відповідями: наявні Orchestrator row locks та idempotent progress transitions не дозволяють переписати результат. Нових claims про exactly-once, recovery після рестарту OpenClaw Gateway або автоматичне повернення втраченої terminal reply немає. Модель БД не змінюється: використовуються наявні OpenClaw bindings і ExternalExecution.
+
+### Наскрізні recovery-тести, не production-допуск
+
+`OpenClawGatewayWorkerRecoveryE2eTests` запускає штатні application entry points на TCP Kestrel: authenticated Gateway → Orchestrator/ControlPlane → справжній RabbitMQ → Worker → authenticated Integrations gRPC → production protocol-v4 session на контрольованому TLS/WSS double. Читання binding, storage transitions, message retry та polling не підмінюються. Цей тест не є Compose smoke application images або перевіркою справжнього OpenClaw runtime/LLM.
+
+Через навмисно закритий production gate потрібен **test-host-only** gRPC interceptor, scoped до однієї synthetic owner/connection пари: він дозволяє fixture selection і передає перший Start внутрішньому foundation. DTO/capabilities залишаються Unsupported / Verified=false / SupportsStart=false; жодного production override немає. Окрема межа сумісності: AI agent definition вимагає SystemPrompt, тоді як внутрішній OpenClaw foundation не підтримує його override. Interceptor явно проєктує лише synthetic fixture request на підтримуваний null-SystemPrompt контракт. Це не production-рішення й не доказ підтримки або безпечного відкидання довільного SystemPrompt; відповідне рішення лишається перед майбутнім approval/adapter PR.
+
+Після persisted Accepted interceptor обриває HTTP/2 до повернення ID Worker. Штатний bounded message retry повторно входить у consumer та викликає ReadPersistedExecution, не Start. Це retry **локальної обробки повідомлення/читання**, не повтор generation. Пізніша test re-publication завершеного логічного завдання має новий transport envelope і доводить terminal immutability; її не слід називати AMQP nack/requeue. TLS double перевіряє device token, Ed25519 challenge signature, protocol/role/scopes і повертає корельований terminal receipt/reply з окремими runId/turnId.
+
+Stateless **AiControlCenter HTTP Gateway** можна перезапустити під час held Start response: Worker, Integrations і persistence від нього не залежать. Це не перевірка рестарту **OpenClaw Gateway runtime**, його durable execution history або відновлення результату після його process restart. Останнє залишається окремим завданням Stage 5.1; exactly-once не заявляється.
+
 ## Контрольований допуск Hermes
 
 Hermes лишається **Experimental=true / VerifiedContract=false**. За замовчуванням немає рядка в `integrations.hermes_execution_grants`, тому навіть legacy `Healthy` connection не дозволяє dispatch. Health/capabilities самі по собі не створюють дозволу. `ControlledExecutionEnabled` — окремий server-derived дозвіл конкретній парі owner/connection, не глобальна верифікація runtime.

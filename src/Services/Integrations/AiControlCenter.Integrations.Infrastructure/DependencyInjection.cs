@@ -3,6 +3,7 @@ using AiControlCenter.Integrations.Application;
 using AiControlCenter.Integrations.Infrastructure.Persistence;
 using AiControlCenter.Integrations.Infrastructure.Providers;
 using AiControlCenter.Integrations.Infrastructure.Runtimes;
+using AiControlCenter.Integrations.Infrastructure.Runtimes.OpenClaw;
 using AiControlCenter.Integrations.Infrastructure.Security;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -63,6 +64,13 @@ public static class DependencyInjection
         services.AddScoped<IN8nExecutionControl, PostgresN8nExecutionControl>();
         services.AddScoped<IAgentRuntimeAdapter, DurableN8nAgentRuntimeAdapter>();
         services.AddScoped<IAgentRuntimeAdapter, OpenClawAgentRuntimeAdapter>();
+        // Observation/recovery only. The unsupported adapter above still owns all production Start resolution.
+        services.AddScoped<OpenClawCredentialStore>();
+        services.AddScoped<IOpenClawExecutionStore, OpenClawExecutionStore>();
+        services.AddSingleton(new OpenClawTransportOptions());
+        services.AddScoped<IOpenClawSessionFactory, OpenClawWebSocketSessionFactory>();
+        services.AddScoped<OpenClawInternalRuntime>();
+        services.AddScoped<IOpenClawExecutionRecovery, OpenClawExecutionRecovery>();
         services.AddOptions<ProviderConnectionFeatureOptions>()
             .Bind(configuration.GetSection(ProviderConnectionFeatureOptions.SectionName));
         services.AddScoped<ProviderConnectionFeatureAccess>();

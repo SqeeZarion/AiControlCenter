@@ -1,5 +1,119 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## PASS — scoped Gateway/Worker OpenClaw recovery with WSS double — 2026-11-30
+
+На старті підтверджено `feature/stage-5.1-runtime-adapters`, HEAD `1113d68bad1ce7307ca240c63059d7bd758fd1f0`, **6 modified / 3 untracked / 0 staged**. Попередні дев'ять файлів recovery збережено. У цьому проході додано лише три test-файли та оновлено дві документації; production-код/контракти/міграції не змінювалися. **Stage 5.1 partially completed.**
+
+### Реальна межа доказу
+
+Штатні application entry points запускаються через WebApplicationFactory **на справжньому TCP Kestrel**, не TestServer і не application Docker images. Справжні Identity login/password change/JWT, Gateway reverse proxy, ControlPlane/Orchestrator, transactional outbox, окремий RabbitMQ 4.1.4, production Worker consumer, authenticated HTTP/2 gRPC та PostgreSQL 17.5 працюють наскрізно. Зовнішня межа — **контрольований TLS/WSS protocol-v4 double**, а не справжній OpenClaw runtime чи модельний провайдер. ClientWebSocket, production protocol session, Ed25519 signer, encrypted owner/connection/version credentials, binding/recovery/polling та Orchestrator transitions не замінюються session mocks.
+
+**Test-only admission seam:** OpenClaw production selection/Start навмисно закриті. Лише тестовий Integrations host містить scoped gRPC interceptor для однієї synthetic owner/connection пари. Він перевіряє внутрішній ключ і persisted owner/runtime, дозволяє fixture selection та передає перший Start внутрішньому foundation. DTO зберігає **Unsupported / VerifiedContract=false / SupportsStart=false**; до ввімкнення test seam створення агента через Gateway повертає **400**, а public gRPC Start — **FailedPrecondition**. Після вимкнення seam повторно перевірили DTO та gRPC; HTTP-створення агента з очікуваним **400** не повторювали. Production flag, approval, pairing API чи альтернативного REST/CLI execution transport немає.
+
+AI agent API вимагає SystemPrompt, внутрішній foundation його override поки відхиляє. Interceptor явно перевіряє synthetic sentinel та будує підтримуваний internal request із null SystemPrompt. Це fixture projection, **не** production-рішення для довільного SystemPrompt й не доказ end-to-end сумісності майбутнього production OpenClaw adapter. DNS bridge стосується лише fixture DNS → loopback: WSS, certificate hostname/date/pin validation та challenge-signed handshake залишаються чинними. Bootstrap/Admin credentials для WSS не використовуються; тільки synthetic paired device із `operator.read`/`operator.write`, tools/caps порожні.
+
+### Нові детерміновані E2E assertions
+
+`OpenClawGatewayWorkerRecoveryE2eTests` — **5/5 passed** у фінальному focused прогоні:
+
+| Сценарій / test case | Підтверджено |
+| --- | --- |
+| `GatewayRunRecoversLostGrpcAcceptanceOverWssWithoutSecondAgentAndRetainsTerminalHistory(false)` | Run створено через Gateway (**202**). Новий незалежний DB scope підтверджує Accepted binding, тоді як Orchestrator має Dispatching без upstream ID. Barrier обриває HTTP/2 до повернення accepted response Worker. Штатний bounded message retry входить у recovery: точна RPC sequence **Start → ReadPersistedExecution → GetStatus → GetStatus**, без другого Start. Той самий upstream ID закомічено в ExternalExecution до першої відповіді agent.wait. |
+| Той самий case, `true` | Поки Start response утримується barrier, **AiControlCenter HTTP Gateway** зупинено й запущено знову на тій самій адресі. Той самий JWT читає той самий persisted Run; Worker/Integrations продовжують recovery. Це не restart OpenClaw Gateway runtime. |
+| `GatewayRunWithUnprovableHistoryFailsClosedWithoutRedispatch(missing)` | Start response втрачено до входу в foundation; binding справді відсутній. Typed `openclaw_binding_not_found`; **0 WSS / 0 agent / 0 wait**, без створення binding або другого Start. |
+| Той самий case, `unknown` | Реальний pre-send claim закомічено; WSS agent прийнято один раз, fault у acceptance persistence залишає OutcomeUnknown без upstream ID. Typed `openclaw_outcome_unknown`; **1 agent / 0 wait**, без повторного dispatch. |
+| Той самий case, `unavailable` | Після Accepted окрема PostgreSQL transaction отримує ACCESS EXCLUSIVE table lock **до** втрати Start response/recovery. Справжній storage-only read завершується власним 5 s deadline з `openclaw_recovery_store_unavailable`; lock відпускається, Accepted history збережена. **1 agent / 0 wait**, не другий Start. |
+
+В обох positive cases WSS перевіряє protocol 4, device token/Ed25519 signature, operator role/scopes, local execution-derived session key, idempotency key і hash Gateway input. Перший wait повертає нетермінальний `timeout`; Run лишається Running, ExternalExecution — Submitted. Наступний socket повертає корельовані terminalReceipt/terminalReply з різними runId/turnId: **Run/Step/ExternalExecution Succeeded**, result `OPENCLAW_WSS_RECOVERY_E2E_OK`, **1 agent / 2 waits / 1 binding / 1 Run / 1 Step / 1 ExternalExecution / 0 provider attempts**. Усі waits використовують той самий upstream ID і не первинний agent socket.
+
+Кожен case повторно публікує **те саме логічне завдання** з новим RabbitMQ envelope вже після terminal state. Real Worker PostConsume підтверджує обробку повтору; повні API snapshots Run/ExternalExecution (включно з revision/timestamps), binding/result та RPC/WSS counts залишаються незмінними. У negative cases Run/Step — Failed, ExternalExecution — Ambiguous/OutcomeUnknown, без output/вигаданого upstream ID. Навіть після відновлення доступу до Accepted binding terminal outcome не переписується. Це не AMQP nack/requeue: перша recovery використовує штатний in-process message retry, terminal replay — test logical re-publication. Exactly-once не заявляється.
+
+### Нові перевірки цього проходу
+
+- Focused run — **13/13 passed**, skipped 0: попередні 7 `OpenClawWorkerRecoveryTests` повторено, **5 нових E2E** та **1** `OpenClawRecoveryWssFixtureTests.FixtureAcceptsProductionSignedSessionOverPinnedTls` (окремий self-check, не додатковий E2E).
+- Окремий розширений integration-прогін — **83/83 passed**, skipped 0: `OpenClawFoundationTests`, `WorkerConsumerTests`, `ExternalExecutionApplicationServiceTests`, `HermesExecutionControlTests`, `N8nDurableAdmissionTests`, `N8nExecutionControlTests`, `N8nAsyncGatewayWorkerTests`, `N8nGatewayWorkerE2eTests`. Це нові результати цього проходу, не попередні 90/90; включено чинні справжні ізольовані n8n sync/async E2E, але не real OpenClaw transport E2E.
+- Integrations unit suite — **306/306 passed**, skipped 0. Architecture — **3/3 passed**, skipped 0.
+- Release solution build — **0 warnings / 0 errors**. EF pending-model checks — **Integrations, Orchestrator, ControlPlane, Identity: none**; design-time endpoints synthetic/non-listening, основна БД не використовувалася. У E2E всі чотири схеми створені штатними EF migrations у новій тестовій PostgreSQL; Integrations history включає `20261129195611_AddOpenClawInternalBindings`. Це fresh-schema перевірка, не новий upgrade proof.
+- Нові C# файли пройшли scoped whitespace formatting. Conflict/whitespace/secret-pattern/generated-artifact checks перевіряють усі **12** файлів кандидата, включно з untracked; staged файлів немає.
+
+Відтворювані команди (виконано з repo root; RTK wrapper у середовищі передавав команди без фільтра, бо rtk binary відсутній):
+
+```powershell
+rtk dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-build --filter "FullyQualifiedName~OpenClawWorkerRecoveryTests|FullyQualifiedName~OpenClawGatewayWorkerRecoveryE2eTests|FullyQualifiedName~OpenClawRecoveryWssFixtureTests"
+rtk dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-build --filter "FullyQualifiedName~OpenClawFoundationTests|FullyQualifiedName~WorkerConsumerTests|FullyQualifiedName~ExternalExecutionApplicationServiceTests|FullyQualifiedName~HermesExecutionControlTests|FullyQualifiedName~N8nDurableAdmissionTests|FullyQualifiedName~N8nExecutionControlTests|FullyQualifiedName~N8nAsyncGatewayWorkerTests|FullyQualifiedName~N8nGatewayWorkerE2eTests"
+rtk dotnet test tests/Unit/AiControlCenter.Integrations.UnitTests/AiControlCenter.Integrations.UnitTests.csproj --configuration Release --no-build
+rtk dotnet test tests/Architecture/AiControlCenter.ArchitectureTests/AiControlCenter.ArchitectureTests.csproj --configuration Release --no-build
+rtk dotnet build AiControlCenter.sln --configuration Release --no-restore
+rtk git diff --check
+```
+
+Проміжні невдалі fixtures не зараховано як PASS: виправлено Windows Schannel key-context issue через in-memory PKCS#12 round-trip того самого synthetic certificate (без послаблення TLS); outer consume observer не відображав внутрішній retry attempt — доказ замінено на реальну RPC sequence і production consumer completion. Одна початкова перевірка store-timeout очікувала вузький код, але рівні 5 s RPC/store budgets дали безпечний generic `openclaw_recovery_unavailable`. Тестовий RPC budget тепер 15 s, щоб відокремити власний DB deadline; production timeouts і fail-closed mapping не змінено.
+
+### Що не доведено / залишкові завдання
+
+- Це **test-assisted recovery E2E**, не відкриття production admission чи перевірка production selection без test seam.
+- Не повторювався E2E зі справжнім OpenClaw runtime і не запускалися Compose application images. Попередній real transport PoC лишається окремим історичним доказом.
+- Recovery після restart **OpenClaw Gateway process**, його durable history/terminal reply retention потребують окремої upstream перевірки. Успішний restart stateless AiControlCenter Gateway цього не доводить.
+- Потрібні окреме рішення про SystemPrompt contract, production adapter та owner-scoped approval; `Unsupported` не знято. Real LLM, stop, Resume не тестувалися/не додавалися.
+
+У цьому проході нові/оновлені шляхи:
+
+```text
+tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawGatewayWorkerRecoveryE2eTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawRecoveryWssFixture.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawRecoveryWssFixtureTests.cs
+docs/architecture/agent-runtime-adapters.md
+docs/verification/stage-5.1-acceptance.md
+```
+
+Основний stack/DB/credentials/volumes, UI та model APIs не використовувалися. Staging/commit/push/PR/merge не виконувалися. Повний Stage 5.1 acceptance не оголошується: **partially completed**.
+
+## OpenClaw — internal Worker/Integrations recovery — 2026-11-30
+
+Baseline confirmed: `feature/stage-5.1-runtime-adapters`, HEAD `1113d68bad1ce7307ca240c63059d7bd758fd1f0`, initially clean working tree. **Stage 5.1 partially completed.** This adds internal reconciliation only; OpenClaw remains **Unsupported**, with no production Start/selection, approval, pairing, stop or Resume enabled.
+
+### Recovery boundary
+
+- Worker-authenticated `ReadPersistedExecution` reads the exact persisted `(owner, connection, execution)` binding and checks the connection's runtime. It neither creates bindings nor reads credentials/prompt nor opens WSS. Accepted returns the stored upstream ID; terminal history returns its stored result/safe error. Missing, OutcomeUnknown or unavailable history returns typed Ambiguous, never permission for a second Start.
+- A lost OpenClaw Start reply leaves the Orchestrator Dispatching checkpoint for read-only reconciliation on redelivery, rather than marking the Run failed before recovery. The recovered upstream ID is persisted before observation. OpenClaw `GetStatus` requires both local execution identity and matching expected upstream ID; only `agent.wait` for the bound Run can follow. A terminal result needs no runtime connection.
+- Existing terminal Run/Step/ExternalExecution transitions remain immutable. No new schema/migration, retry/fallback permission or automatic Resume was added. n8n/Hermes dispatch and approval behavior is unchanged.
+
+### Fresh deterministic integration proof
+
+`OpenClawWorkerRecoveryTests` — **7/7 passed**, skipped 0; repeated on the final fixture after tightening its post-commit completion barrier. PostgreSQL 17.5 is disposable; both services use their real migrated schemas, real authenticated Kestrel HTTP/2 gRPC and real Orchestrator application/repository transitions. The real Worker consumer receives test republishes via the MassTransit in-memory harness.
+
+| Case | Fresh result |
+| --- | --- |
+| `LostStartReplyAfterAcceptedCommitRecoversSameRunAndAppliesResultOnce(false)` | An independent DB scope confirms Accepted while Worker still has Dispatching and no upstream ID. A barrier then drops the response with a synthetic RPC failure. Redelivery reads the same binding, commits the same ID before observation, and completes Run/Step/ExternalExecution as Succeeded. **1 Start / 1 agent / 1 wait / 1 terminal application**. A third delivery preserves all serialized terminal history. |
+| Same case with `terminalBeforeRedelivery=true` | Terminal result already persisted in Integrations is recovered directly: **1 Start / 1 agent**, no Worker status/transport observation on redelivery, one terminal application. |
+| `RedeliveryWithUnprovableHistoryFailsClosedAndNeverRepeatsStart` — unknown, missing, unavailable | Three cases: typed `openclaw_outcome_unknown`, `openclaw_binding_not_found`, `openclaw_recovery_store_unavailable`. **0 WSS / 0 agent / 0 wait**; no second Start; ExternalExecution Ambiguous/OutcomeUnknown, Run/Step Failed. Storage unavailability is a dropped table in the isolated DB, not a missing-binding mock. |
+| `StorageOnlyReadRequiresInternalAuthorizationAndExactIdentityWithoutTransportOrDisclosure` | Missing/wrong internal key rejected as Unauthenticated. Wrong owner/connection/execution/runtime reveal no upstream ID or output. Correct read adds **0 connections / 0 agent / 0 wait**, no new binding; conflicting upstream ID cannot trigger observation. |
+| `PublicStartAndConnectionSelectionRemainUnsupportedEvenWithPairedCredentials` | Connection selection unavailable and public Start FailedPrecondition; **0 transport calls**, despite synthetic paired credentials. |
+
+**Test boundary:** the first Start is deliberately bridged by a test-only CallInvoker to the existing internal runtime, because the public OpenClaw Start remains closed. It commits the real binding, independently verifies that commit, then loses the reply before Worker receives it. Recovery, observation and Run progress use actual authenticated gRPC. OpenClaw WSS is a session test double, not a genuine OpenClaw Gateway in this pass. Repeated deliveries are test republishes of the same logical job, not AMQP nack/requeue or a full Gateway/RabbitMQ/Worker deployment E2E. These tests do not replace the earlier real transport PoC or prove recovery after OpenClaw Gateway restart, real LLM execution, stop or exactly-once.
+
+### Fresh verification results
+
+- Focused integration regressions: **90/90 passed**, skipped 0 — `OpenClawWorkerRecoveryTests`, `OpenClawFoundationTests`, `WorkerConsumerTests`, `ExternalExecutionApplicationServiceTests`, `HermesExecutionControlTests`, `N8nDurableAdmissionTests`, `N8nExecutionControlTests`, `N8nAsyncGatewayWorkerTests`, `N8nGatewayWorkerE2eTests`. This includes the existing genuine isolated n8n synchronous/async regressions; it is not a new OpenClaw runtime E2E.
+- Final recovery-only repeat after the fixture's completion/commit synchronization and history-comparison tightening: **7/7 passed**, skipped 0.
+- Entire Integrations unit suite: **306/306 passed**, skipped 0. Architecture rules: **3/3 passed**, skipped 0.
+- Final Release solution build: **0 warnings / 0 errors**. Integrations EF pending-model check: no changes since the last migration, using a synthetic non-listening design-time endpoint (no main DB access). Scoped .NET whitespace formatting and `git diff --check` passed.
+- Earlier fixture failures are not counted as passes: two accepted-path cases initially supplied an unsupported SystemPrompt; the fixture now represents the supported null override, without weakening production validation. One parallel build failed with DLL file locks from the active testhost; the final build ran after that testhost exited and passed. An initial EF command used `-c Release` (context, not configuration) and did not perform the check; the corrected `--configuration Release` invocation passed.
+
+Main stack/DB/credentials/volumes, model APIs and public dispatch gates were untouched. No staging, commit, push, PR or merge. Candidate paths (including new files):
+
+```text
+docs/architecture/agent-runtime-adapters.md
+docs/verification/stage-5.1-acceptance.md
+src/BuildingBlocks/AiControlCenter.Grpc.Contracts/Protos/agent_execution.proto
+src/Services/Integrations/AiControlCenter.Integrations.Api/AgentRuntimeExecutionGrpcService.cs
+src/Services/Integrations/AiControlCenter.Integrations.Application/OpenClawExecutionRecovery.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/DependencyInjection.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawExecutionRecovery.cs
+src/Services/Worker/AiControlCenter.Worker.Service/Messaging/AiAgentRunConsumer.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawWorkerRecoveryTests.cs
+```
+
 ## OpenClaw P2 corrective — deadline-safe replay (new verification)
 
 Це окремий corrective pass після read-only review. На старті підтверджено `feature/stage-5.1-runtime-adapters`, HEAD `cda533c9aa529d2feb4d395ea22384bf8c6786f3`, **7 modified / 19 untracked / 0 staged**. Усі 26 шляхів і SHA-256 точно збіглися з фінальним review manifest. Попередні **64/64**, **16/16** і попередні E2E IDs у секції нижче залишаються історичними доказами, не результатами цього прогону.

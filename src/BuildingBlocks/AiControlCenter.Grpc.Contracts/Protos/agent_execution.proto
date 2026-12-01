@@ -139,6 +139,8 @@ service AgentRuntimeExecution {
   rpc ValidateConnection (ValidateAgentRuntimeConnectionRequest) returns (ValidateAgentRuntimeConnectionReply);
   rpc Start (StartAgentRuntimeRequest) returns (AgentRuntimeExecutionReply);
   rpc GetStatus (GetAgentRuntimeStatusRequest) returns (AgentRuntimeExecutionReply);
+  // Storage-only recovery. Never grants permission to Start an execution.
+  rpc ReadPersistedExecution (ReadPersistedAgentRuntimeExecutionRequest) returns (AgentRuntimeExecutionReply);
   rpc Cancel (CancelAgentRuntimeRequest) returns (AgentRuntimeExecutionReply);
 }
 
@@ -178,6 +180,14 @@ message GetAgentRuntimeStatusRequest {
   string runtime_connection_id = 2;
   string runtime_type = 3;
   string external_execution_id = 4;
+  string execution_id = 5;
+}
+
+message ReadPersistedAgentRuntimeExecutionRequest {
+  string owner_user_id = 1;
+  string runtime_connection_id = 2;
+  string runtime_type = 3;
+  string execution_id = 4;
 }
 
 message CancelAgentRuntimeRequest {
