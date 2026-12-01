@@ -1,5 +1,69 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## PASS — internal OpenClaw additional system instructions — 2026-12-02
+
+Baseline: `feature/stage-5.1-runtime-adapters`, HEAD `3885e3466deceb8438c380f5cacb9abf4e16efc7`, clean working tree. **Stage 5.1 partially completed.** This pass implements only an internal instruction contract; OpenClaw remains **Unsupported / VerifiedContract=false / SupportsStart=false** for production selection and dispatch.
+
+### Explicit, additive contract
+
+- Internal `OpenClawSystemInstructions` requires explicit `AdditionalSystemInstructions` mode and a nonblank, bounded text. It sends that text as `agent.extraSystemPrompt`; user input remains `agent.message`. This supplements the prepared agent's system rules; it does not replace them.
+- An existing non-null `AgentRuntimeStartRequest.SystemPrompt` is **not** consent to additive semantics: `openclaw_system_prompt_semantics_required`. Replacement and unknown modes return `openclaw_instruction_mode_unsupported`; invalid/missing/oversized additional text returns `openclaw_additional_instructions_invalid`. These failures are `Failed / NotStarted`, before binding lookup, WSS or `agent`.
+- `None` preserves the prior wire parameters and exact legacy request hash. Additional mode and text affect only the SHA-256 request binding: changed instructions or removal of the mode conflict on redelivery without another `agent`. PostgreSQL tests cover Accepted, Terminal and OutcomeUnknown across new service instances. Binding/history remain unchanged and contain no request text; diagnostic `ToString()` suppresses instruction text. Parameterized test names use case IDs, not text.
+- No `provider/model` overrides, per-request tools, connection profile, credential import API, approval, gRPC/UI or migration changes were added. Validating requested model/tools policies before they are normalized or omitted at higher layers remains a **requirement for future production admission**, not an implemented end-to-end gate in this pass.
+- Pinned upstream: [AgentParamsSchema](https://github.com/openclaw/openclaw/blob/847611dcaa3bf0e2783335f961dd1fd0580e4d9f/packages/gateway-protocol/src/schema/agent.ts#L294), [extraSystemPrompt forwarding](https://github.com/openclaw/openclaw/blob/847611dcaa3bf0e2783335f961dd1fd0580e4d9f/src/gateway/agent-turn/agent-run-execution-phase.ts#L512), and [additive system-prompt renderer](https://github.com/openclaw/openclaw/blob/847611dcaa3bf0e2783335f961dd1fd0580e4d9f/src/agents/system-prompt.ts#L915).
+
+### New real-runtime transport E2E evidence
+
+`OpenClawTransportE2eTests.PairedWssTransportPreservesAdditionalInstructionsAndRecoversWithoutSecondAgent` passed in isolated project **`aicc-oc-transport-859cc6e152`**. Real OpenClaw **2026.11.3**, revision `847611dcaa3bf0e2783335f961dd1fd0580e4d9f`, official image `ghcr.io/openclaw/openclaw@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b`; native .NET ClientWebSocket runs in a separate container over certificate-validated WSS / protocol v4. Official out-of-app pairing supplies only `operator.read/write` device credentials to the transport. Network is internal, ports unpublished, PostgreSQL/credentials/volumes are synthetic and project-local; backend is fixed-response, tools and model fallbacks disabled.
+
+On the **actual OpenAI-compatible model request**, the local backend recorded only boolean assertions, all **true**:
+
+| Assertion                                                                            | Result |
+| ------------------------------------------------------------------------------------ | ------ |
+| Prepared agent's workspace rule remains in the system/developer instruction messages | PASS   |
+| Additional instruction marker is in those system/developer messages                  | PASS   |
+| User input marker is in a user message                                               | PASS   |
+| Additional marker is absent from user messages                                       | PASS   |
+| User input marker is absent from system/developer messages                           | PASS   |
+
+No raw prompt/body was emitted as evidence. The fixed response alone was not used as proof of instruction propagation.
+
+- Local Run identity: `8843a7a3-3f50-4987-a67f-2d5f0362502b`; local execution/binding identity: `238f451a-ab19-4499-9dc8-3bae75160e9d`. These are transport-probe identities, **not** a Run created through the application Gateway/Orchestrator.
+- Upstream Run: `de3abf0298a84a65a66e4286f1cceb71`; `Submitted → nonterminal wait → Succeeded`, fixed result `OPENCLAW_LOCAL_BACKEND_OK`, terminal binding and correlated receipt persisted. The primary socket was closed after accepted; observation retrieved the same Run's terminal reply on a new WSS connection.
+- Actual OpenClaw execution audit (read-only, test evidence only) confirmed **1 upstream Run**, matching the persisted ID. Backend confirmed **1 completion POST**, **0 tools**. Terminal replay returned the saved result; changed instructions were rejected; neither caused another upstream execution. Pinned Node/.NET Ed25519 interop passed.
+- Only this isolated project was stopped; its volumes were preserved. Main stack, data and credentials were not used or changed.
+
+### New verification results
+
+- Focused OpenClaw unit tests: **40/40 passed**, skipped 0; includes **12** new instruction-contract cases and legacy protocol/deadline/Unsupported regressions. Final rerun uses case IDs instead of textual theory arguments.
+- Focused integration regressions: **35/35 passed**, skipped 0: `OpenClawFoundationTests`, `OpenClawWorkerRecoveryTests`, `OpenClawRecoveryWssFixtureTests`. Includes real PostgreSQL concurrent admission, instruction immutability, lost-reply recovery, legacy no-instruction execution and production denial.
+- Real pinned OpenClaw transport E2E above: **1/1 passed**, skipped 0. This is a new run, not a reused historical PoC.
+- Architecture tests: **3/3 passed**, skipped 0.
+- Final Release solution build: **0 warnings / 0 errors**. Initial sandbox build was cancelled; an intermediate CA1861 test warning was corrected before the final successful build.
+- Scoped C# whitespace formatting and fixture Prettier completed; the new acceptance section was formatted while prior historical entries were preserved unchanged. JavaScript syntax and `git diff --check` passed. No schema/model changes or migrations were introduced.
+
+Commands: `rtk dotnet test tests/Unit/AiControlCenter.Integrations.UnitTests/AiControlCenter.Integrations.UnitTests.csproj --configuration Release --no-restore --disable-build-servers --filter "FullyQualifiedName~OpenClaw"`; integration project with `--configuration Release --no-build --filter "FullyQualifiedName~OpenClawFoundationTests|FullyQualifiedName~OpenClawWorkerRecoveryTests|FullyQualifiedName~OpenClawRecoveryWssFixtureTests"`; separately `--filter "FullyQualifiedName~OpenClawTransportE2eTests"`; `rtk dotnet build AiControlCenter.sln --configuration Release --no-restore --disable-build-servers --maxcpucount:2`; `rtk git diff --check`.
+
+**Limits:** this is an internal **transport E2E**, not Gateway/Worker E2E or Compose smoke of all AiControlCenter application images. The .NET probe is published test code in a separate container. No production gate/bridge was enabled. No real LLM or external model API was called. Full system-prompt replacement, stop, Resume, recovery after OpenClaw Gateway process restart, model/tool policy admission and production onboarding remain unverified/out of scope. n8n and Hermes behavior is unchanged; no exactly-once claim is made.
+
+### Files in this candidate
+
+```text
+docs/verification/stage-5.1-acceptance.md
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawContracts.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawInternalRuntime.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawSystemInstructions.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawWebSocketSession.cs
+tests/Fixtures/AiControlCenter.OpenClawTransportProbe/Program.cs
+tests/Fixtures/OpenClawTransport/backend.mjs
+tests/Fixtures/OpenClawTransport/setup.mjs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawFoundationTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawTransportE2eTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawWorkerRecoveryTests.cs
+tests/Unit/AiControlCenter.Integrations.UnitTests/OpenClawReplayDeadlineTests.cs
+tests/Unit/AiControlCenter.Integrations.UnitTests/OpenClawSystemInstructionsTests.cs
+```
+
 ## PASS — scoped Gateway/Worker OpenClaw recovery with WSS double — 2026-11-30
 
 На старті підтверджено `feature/stage-5.1-runtime-adapters`, HEAD `1113d68bad1ce7307ca240c63059d7bd758fd1f0`, **6 modified / 3 untracked / 0 staged**. Попередні дев'ять файлів recovery збережено. У цьому проході додано лише три test-файли та оновлено дві документації; production-код/контракти/міграції не змінювалися. **Stage 5.1 partially completed.**

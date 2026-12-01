@@ -20,6 +20,10 @@ try {
         (k) => [k, crypto.randomBytes(32).toString("hex")],
       ),
     );
+    // Synthetic instruction sentinels. Only boolean role assertions leave the backend.
+    settings.baseInstructions = "AICC_PREPARED_AGENT_SYSTEM_RULE_20261103";
+    settings.additionalInstructions = "AICC_ADDITIONAL_SYSTEM_RULE_20261103";
+    settings.userInput = "AICC_USER_INPUT_ONLY_20261103";
     write("settings.json", settings);
     write("gateway.seed.json", {
       gateway: {
@@ -94,6 +98,14 @@ try {
       fs.chownSync(state + "/workspace", 1000, 1000);
       fs.chownSync(state + "/openclaw.json", 1000, 1000);
       if (name === "gateway") {
+        fs.writeFileSync(
+          state + "/workspace/AGENTS.md",
+          "# Prepared agent rules\n" +
+            read("settings.json").baseInstructions +
+            "\n",
+          { mode: 0o600 },
+        );
+        fs.chownSync(state + "/workspace/AGENTS.md", 1000, 1000);
         fs.mkdirSync(state + "/tls", { recursive: true });
         execFileSync(
           "openssl",

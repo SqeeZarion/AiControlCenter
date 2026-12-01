@@ -11,18 +11,23 @@ internal sealed class OpenClawInternalRuntime(OpenClawCredentialStore credential
 {
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
-    public async Task<AgentRuntimeStartResult> StartAsync(Guid connectionId, AgentRuntimeStartRequest request, CancellationToken ct)
+    public Task<AgentRuntimeStartResult> StartAsync(Guid connectionId, AgentRuntimeStartRequest request, CancellationToken ct) =>
+        StartAsync(connectionId, request, OpenClawSystemInstructions.None, ct);
+
+    public async Task<AgentRuntimeStartResult> StartAsync(Guid connectionId, AgentRuntimeStartRequest request,
+        OpenClawSystemInstructions instructions, CancellationToken ct)
     {
         var claimed = false;
         var bindingLookupUncertain = false;
         try
         {
+            instructions.Validate(request);
             if (connectionId == Guid.Empty || request.OwnerUserId == Guid.Empty || request.ExecutionId is null || request.ExecutionId == Guid.Empty
                 || request.IdempotencyKey.Length is < 1 or > 160 || string.IsNullOrWhiteSpace(request.Input)
                 || request.Input.Length > 16000
-                || request.SystemPrompt is not null || request.CallbackUrl is not null || request.CallbackToken is not null)
+                || request.CallbackUrl is not null || request.CallbackToken is not null)
                 throw new OpenClawTransportException("openclaw_request_unsupported");
-            var requestHash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+            var requestHash = instructions.BindHash(Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
             {
                 request.OwnerUserId,
                 request.RunId,
@@ -33,7 +38,7 @@ internal sealed class OpenClawInternalRuntime(OpenClawCredentialStore credential
                 request.Input,
                 request.SystemPrompt,
                 request.DeadlineAt
-            })));
+            }))));
             // The original dispatch deadline must not cancel lookup or erase persisted execution history.
             bindingLookupUncertain = true;
             var existing = await store.FindAsync(request.OwnerUserId, connectionId, request.ExecutionId.Value, request.IdempotencyKey, ct);
@@ -78,7 +83,7 @@ internal sealed class OpenClawInternalRuntime(OpenClawCredentialStore credential
             claimed = true;
             RequireActiveDeadline(request);
             ct.ThrowIfCancellationRequested();
-            var accepted = await session.StartAsync(request, ct);
+            var accepted = await session.StartAsync(request, ct, instructions);
             // Persist independently of caller cancellation: return acceptance only after this commit.
             await store.AcceptAsync(binding, accepted.RunId, CancellationToken.None);
             return new(AgentRuntimeExecutionState.Submitted, AgentRuntimeDispatchEvidence.TransportAccepted, accepted.RunId,

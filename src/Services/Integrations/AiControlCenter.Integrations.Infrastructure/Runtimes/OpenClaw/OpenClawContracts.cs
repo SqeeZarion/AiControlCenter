@@ -34,7 +34,8 @@ internal sealed record OpenClawAccepted(string RunId);
 internal sealed record OpenClawObservation(AgentRuntimeStatusResult Result, string? TurnId);
 internal interface IOpenClawSession : IAsyncDisposable
 {
-    Task<OpenClawAccepted> StartAsync(AgentRuntimeStartRequest request, CancellationToken cancellationToken);
+    Task<OpenClawAccepted> StartAsync(AgentRuntimeStartRequest request, CancellationToken cancellationToken,
+        OpenClawSystemInstructions? instructions = null);
     Task<OpenClawObservation> WaitAsync(string runId, string? expectedTurnId, CancellationToken cancellationToken);
 }
 internal interface IOpenClawSessionFactory

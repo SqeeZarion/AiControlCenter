@@ -208,7 +208,8 @@ public sealed class OpenClawReplayDeadlineTests
         internal int Connections, Starts, Waits;
         public Task<IOpenClawSession> ConnectAsync(AgentRuntimeConnection c, OpenClawPairedMaterial material, CancellationToken ct)
         { Connections++; return Task.FromResult<IOpenClawSession>(this); }
-        public Task<OpenClawAccepted> StartAsync(AgentRuntimeStartRequest r, CancellationToken ct) { Starts++; throw new InvalidOperationException("Unexpected agent."); }
+        public Task<OpenClawAccepted> StartAsync(AgentRuntimeStartRequest r, CancellationToken ct,
+            OpenClawSystemInstructions? instructions = null) { Starts++; throw new InvalidOperationException("Unexpected agent."); }
         public Task<OpenClawObservation> WaitAsync(string runId, string? turnId, CancellationToken ct) { Waits++; throw new InvalidOperationException("Unexpected wait."); }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

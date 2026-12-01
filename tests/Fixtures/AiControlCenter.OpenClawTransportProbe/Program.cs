@@ -44,8 +44,10 @@ try
     var store = new OpenClawExecutionStore(scopeFactory);
     var runtime = new OpenClawInternalRuntime(credentials, store, factory, policy);
     var request = new AgentRuntimeStartRequest(connection.OwnerUserId, Guid.NewGuid(), 1, "fixture-operation", "fixture-correlation",
-        Guid.NewGuid().ToString("N"), "Return OPENCLAW_LOCAL_BACKEND_OK. Do not use tools.", null, DateTimeOffset.UtcNow.AddMinutes(2), null, null, Guid.NewGuid());
-    var accepted = await runtime.StartAsync(connection.Id, request, ct);
+        Guid.NewGuid().ToString("N"), settings.GetProperty("userInput").GetString()!, null, DateTimeOffset.UtcNow.AddMinutes(2), null, null, Guid.NewGuid());
+    var instructions = new OpenClawSystemInstructions(OpenClawSystemInstructionMode.AdditionalSystemInstructions,
+        settings.GetProperty("additionalInstructions").GetString());
+    var accepted = await runtime.StartAsync(connection.Id, request, instructions, ct);
     Require(accepted.State == AgentRuntimeExecutionState.Submitted && accepted.ExternalExecutionId is not null,
         accepted.SafeErrorCode ?? "acceptance_not_persisted");
     var binding = await store.FindAsync(connection.OwnerUserId, connection.Id, request.ExecutionId!.Value, request.IdempotencyKey, ct);
@@ -57,6 +59,9 @@ try
     do
     {
         before = await http.GetFromJsonAsync<JsonElement>("http://local-backend:9000/fixture/status", ct);
+        if (before.GetProperty("completionCount").GetInt32() > 0)
+            Require(before.GetProperty("events").EnumerateArray().Where(x => x.GetProperty("kind").GetString() == "completion")
+                .All(x => x.GetProperty("instructions").EnumerateObject().All(p => p.Value.GetBoolean())), "instruction_roles_not_preserved");
         if (before.GetProperty("pending").GetInt32() == 1) break;
         await Task.Delay(50, ct);
     } while (true);
@@ -71,20 +76,30 @@ try
         Require(terminal.SafeErrorCode is null, terminal.SafeErrorCode ?? "observation_failed");
     } while (true);
     Require(terminal.State == AgentRuntimeExecutionState.Succeeded && terminal.Output == "OPENCLAW_LOCAL_BACKEND_OK", terminal.SafeErrorCode ?? "result_not_confirmed");
-    var replay = await new OpenClawInternalRuntime(credentials, store, factory, policy).StartAsync(connection.Id, request, ct);
+    var replay = await new OpenClawInternalRuntime(credentials, store, factory, policy).StartAsync(connection.Id, request, instructions, ct);
     Require(replay.State == AgentRuntimeExecutionState.Succeeded && replay.ExternalExecutionId == accepted.ExternalExecutionId, "terminal_replay_failed");
+    var conflict = await runtime.StartAsync(connection.Id, request, instructions with { Text = "synthetic changed instruction" }, ct);
+    Require(conflict.SafeErrorCode == "openclaw_execution_content_conflict" && conflict.Output is null, "instruction_change_not_rejected");
     var after = await http.GetFromJsonAsync<JsonElement>("http://local-backend:9000/fixture/status", ct);
     Require(after.GetProperty("completionCount").GetInt32() == 1, "completion_count_mismatch");
     Require(after.GetProperty("events").EnumerateArray().All(x => !x.TryGetProperty("toolCount", out var count) || count.GetInt32() == 0), "unexpected_tools");
     binding = await store.FindAsync(connection.OwnerUserId, connection.Id, request.ExecutionId.Value, request.IdempotencyKey, ct);
     Require(binding is not null && binding.Status == "Terminal" && binding.ReceiptTurnId is not null
         && binding.UpstreamRunId == accepted.ExternalExecutionId && binding.ResultJson is not null, "terminal_binding_missing");
+    Require(!JsonSerializer.Serialize(binding).Contains(instructions.Text!, StringComparison.Ordinal)
+        && !JsonSerializer.Serialize(binding).Contains(request.Input, StringComparison.Ordinal), "raw_prompt_in_binding");
+    var roleChecks = after.GetProperty("events").EnumerateArray().Single(x => x.GetProperty("kind").GetString() == "completion").GetProperty("instructions");
     var evidence = new { verdict = "PASS", version = "2026.11.3", protocol = 4, transport = "ClientWebSocket / WSS / device-token-only",
         scopes = new[] { "operator.read", "operator.write" }, request.RunId, request.ExecutionId,
         upstreamRunId = accepted.ExternalExecutionId, accepted = accepted.State.ToString(), primarySocketClosed = true,
         readFromNewSocket = true, beforeRelease = waiting.State.ToString(), terminal = terminal.State.ToString(), terminal.Output,
         bindingStatus = binding!.Status, receiptTurnId = binding.ReceiptTurnId,
-        completions = after.GetProperty("completionCount").GetInt32() };
+        completions = after.GetProperty("completionCount").GetInt32(), changedInstructionsRejected = true,
+        baseRulesInSystem = roleChecks.GetProperty("baseRulesInSystem").GetBoolean(),
+        additionalInSystem = roleChecks.GetProperty("additionalInSystem").GetBoolean(),
+        userInputInUser = roleChecks.GetProperty("userInputInUser").GetBoolean(),
+        additionalNotInUser = roleChecks.GetProperty("additionalNotInUser").GetBoolean(),
+        userInputNotInSystem = roleChecks.GetProperty("userInputNotInSystem").GetBoolean() };
     await File.WriteAllTextAsync("/fixture/evidence.json", JsonSerializer.Serialize(evidence), ct);
     Console.WriteLine(JsonSerializer.Serialize(evidence)); return 0;
 }

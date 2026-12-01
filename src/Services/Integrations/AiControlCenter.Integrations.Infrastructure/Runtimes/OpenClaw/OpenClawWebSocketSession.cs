@@ -110,11 +110,10 @@ internal sealed class OpenClawWebSocketSession(ClientWebSocket socket, HttpMessa
         { throw new OpenClawTransportException("openclaw_handshake_invalid"); }
     }
 
-    public async Task<OpenClawAccepted> StartAsync(AgentRuntimeStartRequest request, CancellationToken cancellationToken)
+    public async Task<OpenClawAccepted> StartAsync(AgentRuntimeStartRequest request, CancellationToken cancellationToken,
+        OpenClawSystemInstructions? instructions = null)
     {
-        var payload = await RpcAsync("agent", new { message = request.Input,
-            sessionKey = "agent:main:aicc-" + request.ExecutionId!.Value.ToString("N"),
-            idempotencyKey = request.IdempotencyKey, deliver = false }, cancellationToken);
+        var payload = await RpcAsync("agent", (instructions ?? OpenClawSystemInstructions.None).AgentParameters(request), cancellationToken);
         if (OpenClawProtocol.Text(payload, "status") != "accepted"
             || OpenClawProtocol.Text(payload, "runId") is not { Length: > 0 and <= 256 } runId)
             throw new OpenClawTransportException("openclaw_acceptance_invalid");

@@ -103,7 +103,29 @@ http
       return json(res, 400, {});
     }
     const tools = body.tools?.length ?? 0;
-    events.push({ kind: "completion", toolCount: tools });
+    const contentText = (content) =>
+      typeof content === "string"
+        ? content
+        : Array.isArray(content)
+          ? content.map((part) => part?.text ?? "").join("\n")
+          : "";
+    const roleText = (roles) =>
+      (body.messages ?? [])
+        .filter((message) => roles.includes(message.role))
+        .map((message) => contentText(message.content))
+        .join("\n");
+    const system = roleText(["system", "developer"]),
+      user = roleText(["user"]);
+    const instructions = {
+      baseRulesInSystem: system.includes(settings.baseInstructions),
+      additionalInSystem: system.includes(settings.additionalInstructions),
+      userInputInUser: user.includes(settings.userInput),
+      additionalNotInUser: !user.includes(settings.additionalInstructions),
+      userInputNotInSystem: !system.includes(settings.userInput),
+    };
+    events.push({ kind: "completion", toolCount: tools, instructions });
+    if (!Object.values(instructions).every(Boolean))
+      return json(res, 422, { code: "fixture_instruction_roles_invalid" });
     if (tools || body.model !== "fixture-openclaw-no-ai")
       return json(res, 400, {});
     if (events.filter((x) => x.kind === "completion").length !== 1)

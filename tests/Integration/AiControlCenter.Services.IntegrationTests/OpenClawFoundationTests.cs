@@ -29,17 +29,22 @@ public sealed class OpenClawFoundationTests : IAsyncLifetime
     }
     public Task DisposeAsync() => postgres.DisposeAsync().AsTask();
 
-    [Fact]
-    public async Task ParallelIndependentInstancesCommitExactlyOneClaimBeforeStart()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ParallelIndependentInstancesCommitExactlyOneClaimBeforeStart(bool additionalInstructions)
     {
         await using var first = Services();
         await using var second = Services();
         var c = await Connection(first);
         await Import(first, c);
         var request = Request(c);
+        var instructions = additionalInstructions
+            ? new OpenClawSystemInstructions(OpenClawSystemInstructionMode.AdditionalSystemInstructions, "synthetic parallel rule")
+            : OpenClawSystemInstructions.None;
         var factory = new Sessions { ConnectBarrier = new(2) };
-        var a = Runtime(first, factory).StartAsync(c.Id, request, default);
-        var b = Runtime(second, factory).StartAsync(c.Id, request, default);
+        var a = Runtime(first, factory).StartAsync(c.Id, request, instructions, default);
+        var b = Runtime(second, factory).StartAsync(c.Id, request, instructions, default);
         var results = await Task.WhenAll(a, b).WaitAsync(TimeSpan.FromSeconds(15));
         Assert.Equal(1, factory.Starts);
         Assert.Contains(results, r => r.State == AgentRuntimeExecutionState.Submitted);
@@ -49,6 +54,40 @@ public sealed class OpenClawFoundationTests : IAsyncLifetime
         var binding = Assert.Single(await db.Set<OpenClawExecutionBinding>().ToListAsync());
         Assert.Equal("Accepted", binding.Status);
         Assert.NotNull(binding.UpstreamRunId);
+    }
+
+    [Theory]
+    [InlineData("Accepted")]
+    [InlineData("Terminal")]
+    [InlineData("OutcomeUnknown")]
+    public async Task AdditionalInstructionsAreImmutableAcrossRedeliveryAndRestart(string state)
+    {
+        await using var services = Services();
+        var c = await Connection(services);
+        await Import(services, c);
+        var request = Request(c);
+        var instructions = new OpenClawSystemInstructions(OpenClawSystemInstructionMode.AdditionalSystemInstructions, "synthetic immutable additional rule");
+        var sessions = new Sessions { FailStart = state == "OutcomeUnknown", Terminal = state == "Terminal" };
+        var started = await Runtime(services, sessions).StartAsync(c.Id, request, instructions, default);
+        if (state == "Terminal") await Runtime(services, sessions).ObserveAsync(c.OwnerUserId, c.Id, request.ExecutionId!.Value, default);
+        var before = JsonSerializer.Serialize(await Store(services).FindAsync(c.OwnerUserId, c.Id, request.ExecutionId!.Value, request.IdempotencyKey, default));
+        Assert.False(before.Contains(instructions.Text!, StringComparison.Ordinal));
+        Assert.False(before.Contains(request.Input, StringComparison.Ordinal));
+        await using var restarted = Services();
+        var runtime = Runtime(restarted, sessions);
+        var replay = await runtime.StartAsync(c.Id, request, instructions, default);
+        Assert.Equal(state == "Terminal" ? AgentRuntimeExecutionState.Succeeded : started.State, replay.State);
+        Assert.Equal(started.ExternalExecutionId, replay.ExternalExecutionId);
+        foreach (var changed in new[] { instructions with { Text = "different rule" }, OpenClawSystemInstructions.None })
+        {
+            var conflict = await runtime.StartAsync(c.Id, request, changed, default);
+            Assert.Equal("openclaw_execution_content_conflict", conflict.SafeErrorCode);
+            Assert.Null(conflict.Output);
+        }
+        Assert.Equal(1, sessions.Starts);
+        Assert.Equal(state == "Terminal" ? 2 : 1, sessions.Connections);
+        Assert.Equal(before, JsonSerializer.Serialize(await Store(restarted).FindAsync(c.OwnerUserId, c.Id,
+            request.ExecutionId.Value, request.IdempotencyKey, default)));
     }
     [Fact]
     public async Task AcceptedButLostPersistIsUnknownAcrossRestartAndCannotSendAgain()
@@ -452,7 +491,8 @@ public sealed class OpenClawFoundationTests : IAsyncLifetime
         }, ct);
         private sealed class Session(Sessions owner) : IOpenClawSession
         {
-            public Task<OpenClawAccepted> StartAsync(AgentRuntimeStartRequest request, CancellationToken ct)
+            public Task<OpenClawAccepted> StartAsync(AgentRuntimeStartRequest request, CancellationToken ct,
+                OpenClawSystemInstructions? instructions = null)
             {
                 Interlocked.Increment(ref owner.Starts);
                 if (owner.FailStart) throw new OpenClawTransportException("openclaw_rpc_timeout");

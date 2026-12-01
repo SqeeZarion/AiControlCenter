@@ -10,7 +10,7 @@ public sealed class OpenClawTransportE2eTests(ITestOutputHelper output)
 {
     private const string Image = "ghcr.io/openclaw/openclaw@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b";
     [Fact]
-    public async Task PairedWssTransportRecoversTerminalReplyOnNewSocketWithoutSecondAgent()
+    public async Task PairedWssTransportPreservesAdditionalInstructionsAndRecoversWithoutSecondAgent()
     {
         var repo = FindRepository();
         var root = Path.Combine(Path.GetTempPath(), "aicc-openclaw-transport-" + Guid.NewGuid().ToString("N"));
@@ -30,6 +30,8 @@ public sealed class OpenClawTransportE2eTests(ITestOutputHelper output)
         {
             databasePassword = password,
             controlKey = settings.RootElement.GetProperty("controlKey").GetString(),
+            additionalInstructions = settings.RootElement.GetProperty("additionalInstructions").GetString(),
+            userInput = settings.RootElement.GetProperty("userInput").GetString(),
         }));
         var compose = new
         {
@@ -119,6 +121,12 @@ public sealed class OpenClawTransportE2eTests(ITestOutputHelper output)
             Assert.Equal("Succeeded", result.GetProperty("terminal").GetString());
             Assert.Equal("OPENCLAW_LOCAL_BACKEND_OK", result.GetProperty("Output").GetString());
             Assert.Equal(1, result.GetProperty("completions").GetInt32());
+            Assert.True(result.GetProperty("baseRulesInSystem").GetBoolean());
+            Assert.True(result.GetProperty("additionalInSystem").GetBoolean());
+            Assert.True(result.GetProperty("userInputInUser").GetBoolean());
+            Assert.True(result.GetProperty("additionalNotInUser").GetBoolean());
+            Assert.True(result.GetProperty("userInputNotInSystem").GetBoolean());
+            Assert.True(result.GetProperty("changedInstructionsRejected").GetBoolean());
             File.Copy(Path.Combine(transportFiles, "proof.json"), Path.Combine(fixture, "proof.json"));
             var interop = LastJson(await Run("docker", Args("exec", "-T", "pairing-client", "node", "/fixture/setup.mjs", "interop"), "pinned-ed25519-interop", 20));
             Assert.True(interop.GetProperty("canonicalMatchesPinnedUpstream").GetBoolean());

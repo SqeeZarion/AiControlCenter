@@ -374,7 +374,8 @@ public sealed class OpenClawWorkerRecoveryTests : IAsyncLifetime
         { Interlocked.Increment(ref Connections); return Task.FromResult<IOpenClawSession>(new Session(this)); }
         private sealed class Session(Sessions owner) : IOpenClawSession
         {
-            public Task<OpenClawAccepted> StartAsync(AgentRuntimeStartRequest r, CancellationToken ct)
+            public Task<OpenClawAccepted> StartAsync(AgentRuntimeStartRequest r, CancellationToken ct,
+                OpenClawSystemInstructions? instructions = null)
             { Interlocked.Increment(ref owner.Starts); return Task.FromResult(new OpenClawAccepted(owner.UpstreamId)); }
             public async Task<OpenClawObservation> WaitAsync(string runId, string? turnId, CancellationToken ct)
             {
