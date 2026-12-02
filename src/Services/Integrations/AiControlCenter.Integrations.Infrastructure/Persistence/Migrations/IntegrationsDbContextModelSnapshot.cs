@@ -270,6 +270,9 @@ namespace AiControlCenter.Integrations.Infrastructure.Persistence.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<int?>("ProfileRevision")
+                        .HasColumnType("integer");
+
                     b.Property<string>("ProtectedMaterial")
                         .IsRequired()
                         .HasColumnType("text");

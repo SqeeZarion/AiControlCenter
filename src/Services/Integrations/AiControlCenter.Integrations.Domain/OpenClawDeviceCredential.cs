@@ -6,6 +6,7 @@ public sealed class OpenClawDeviceCredential
     public Guid OwnerUserId { get; set; }
     public Guid RuntimeConnectionId { get; set; }
     public int CredentialVersion { get; set; }
+    public int? ProfileRevision { get; set; }
     public string EndpointHash { get; set; } = "";
     public string ProtectedMaterial { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; }

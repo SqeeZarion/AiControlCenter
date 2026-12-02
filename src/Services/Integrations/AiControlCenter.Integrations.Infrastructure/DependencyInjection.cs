@@ -71,6 +71,8 @@ public static class DependencyInjection
         services.AddScoped<IOpenClawSessionFactory, OpenClawWebSocketSessionFactory>();
         services.AddScoped<OpenClawInternalRuntime>();
         services.AddScoped<IOpenClawExecutionRecovery, OpenClawExecutionRecovery>();
+        services.AddSingleton(new OpenClawOnboardingOptions());
+        services.AddScoped<IOpenClawConnectionManagement, OpenClawConnectionManagement>();
         services.AddOptions<ProviderConnectionFeatureOptions>()
             .Bind(configuration.GetSection(ProviderConnectionFeatureOptions.SectionName));
         services.AddScoped<ProviderConnectionFeatureAccess>();

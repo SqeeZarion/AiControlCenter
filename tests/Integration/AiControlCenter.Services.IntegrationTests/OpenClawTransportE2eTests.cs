@@ -10,7 +10,11 @@ public sealed class OpenClawTransportE2eTests(ITestOutputHelper output)
 {
     private const string Image = "ghcr.io/openclaw/openclaw@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b";
     [Fact]
-    public async Task PairedWssTransportPreservesAdditionalInstructionsAndRecoversWithoutSecondAgent()
+    public Task PairedWssTransportPreservesAdditionalInstructionsAndRecoversWithoutSecondAgent() => RunScenario(false);
+    [Fact]
+    public Task PairedDeviceImportAndStoredReconnectNeverDispatchAgentOrModel() => RunScenario(true);
+
+    private async Task RunScenario(bool onboardingOnly)
     {
         var repo = FindRepository();
         var root = Path.Combine(Path.GetTempPath(), "aicc-openclaw-transport-" + Guid.NewGuid().ToString("N"));
@@ -116,8 +120,27 @@ public sealed class OpenClawTransportE2eTests(ITestOutputHelper output)
             Assert.True(paired.GetProperty("paired").GetBoolean());
             File.Copy(Path.Combine(fixture, "paired.json"), Path.Combine(transportFiles, "paired.json"));
             File.Copy(Path.Combine(fixture, "tls-pin.json"), Path.Combine(transportFiles, "tls-pin.json"));
-            var result = LastJson(await Run("docker", Args("run", "--no-deps", "transport"), "dotnet-transport", 110));
+            var result = LastJson(await Run("docker", onboardingOnly
+                ? Args("run", "--no-deps", "transport", "--onboarding-only") : Args("run", "--no-deps", "transport"), "dotnet-transport", 110));
             Assert.Equal("PASS", result.GetProperty("verdict").GetString());
+            if (onboardingOnly)
+            {
+                Assert.True(result.GetProperty("imported").GetBoolean());
+                Assert.True(result.GetProperty("reconnected").GetBoolean());
+                Assert.True(result.GetProperty("deviceTokenOnly").GetBoolean());
+                Assert.True(result.GetProperty("encrypted").GetBoolean());
+                Assert.True(result.GetProperty("unsupported").GetBoolean());
+                Assert.Equal(2, result.GetProperty("handshakes").GetInt32());
+                Assert.Equal(0, result.GetProperty("agentCalls").GetInt32());
+                Assert.Equal(0, result.GetProperty("waitCalls").GetInt32());
+                Assert.Equal(0, result.GetProperty("modelRequests").GetInt32());
+                var emptyCount = LastJson(await Run("docker", Args("exec", "-T", "gateway", "node", "/fixture/setup.mjs", "count"), "upstream-run-count", 20));
+                Assert.Equal(0, emptyCount.GetProperty("count").GetInt32());
+                output.WriteLine("project=" + project);
+                output.WriteLine(result.GetRawText()); // Probe constructs metadata-only evidence, never imported material.
+                await File.WriteAllTextAsync(Path.Combine(root, "safe-onboarding-evidence.json"), JsonSerializer.Serialize(new { project, result, count = emptyCount }));
+                return;
+            }
             Assert.Equal("Succeeded", result.GetProperty("terminal").GetString());
             Assert.Equal("OPENCLAW_LOCAL_BACKEND_OK", result.GetProperty("Output").GetString());
             Assert.Equal(1, result.GetProperty("completions").GetInt32());

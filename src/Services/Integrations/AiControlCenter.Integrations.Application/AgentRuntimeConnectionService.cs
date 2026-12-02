@@ -65,6 +65,7 @@ public sealed class AgentRuntimeConnectionService(
         CreateAgentRuntimeConnectionCommand command, CancellationToken cancellationToken)
     {
         RequireOwner(ownerUserId);
+        RejectOpenClawGenericSecret(command.RuntimeType, command.Secret);
         ValidateConfiguration(command.ConfigurationJson);
         endpointPolicy.Validate(command.Endpoint);
         var id = Guid.NewGuid();
@@ -86,6 +87,7 @@ public sealed class AgentRuntimeConnectionService(
     {
         RequireOwner(ownerUserId); ValidateConfiguration(command.ConfigurationJson); endpointPolicy.Validate(command.Endpoint);
         var connection = await RequireAsync(id, ownerUserId, true, cancellationToken);
+        RejectOpenClawGenericSecret(connection.RuntimeType, command.Secret);
         if (connection.Version != command.Version) throw new InvalidOperationException("Runtime connection changed. Reload and retry.");
         string? protectedSecret = null; string? fingerprint = null;
         if (!string.IsNullOrWhiteSpace(command.Secret))
@@ -242,6 +244,11 @@ public sealed class AgentRuntimeConnectionService(
         CancellationToken token) => await connections.GetAsync(id, owner, tracking, token)
         ?? throw new KeyNotFoundException("Runtime connection was not found.");
     private static void RequireOwner(Guid owner) { if (owner == Guid.Empty) throw new ArgumentException("Owner is required."); }
+    private static void RejectOpenClawGenericSecret(AgentRuntimeKind runtime, string? secret)
+    {
+        if (runtime == AgentRuntimeKind.OpenClaw && !string.IsNullOrWhiteSpace(secret))
+            throw new OpenClawConnectionException("openclaw_requires_paired_device_import", 400);
+    }
     private static void ValidateConfiguration(string json)
     {
         if (string.IsNullOrWhiteSpace(json) || json.Length > AgentRuntimeConnection.ConfigurationMaxLength)

@@ -273,11 +273,18 @@ try {
     const db = new DatabaseSync("/home/node/.openclaw/state/openclaw.sqlite", {
       readOnly: true,
     });
-    const rows = db
+    const exists = db
       .prepare(
-        "SELECT DISTINCT run_id FROM execution_identity_contexts WHERE run_id IS NOT NULL",
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='execution_identity_contexts'",
       )
-      .all();
+      .get();
+    const rows = exists
+      ? db
+          .prepare(
+            "SELECT DISTINCT run_id FROM execution_identity_contexts WHERE run_id IS NOT NULL",
+          )
+          .all()
+      : [];
     db.close();
     console.log(
       JSON.stringify({

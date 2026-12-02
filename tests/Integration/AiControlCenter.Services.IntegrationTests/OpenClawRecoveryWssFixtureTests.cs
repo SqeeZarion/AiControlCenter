@@ -1,10 +1,29 @@
 using AiControlCenter.Integrations.Application;
 using AiControlCenter.Integrations.Domain;
+using AiControlCenter.Integrations.Infrastructure.Runtimes.OpenClaw;
 
 namespace AiControlCenter.Services.IntegrationTests;
 
 public sealed class OpenClawRecoveryWssFixtureTests
 {
+    [Theory]
+    [InlineData("token")]
+    [InlineData("bootstrap-token")]
+    public async Task DeviceOnlyHandshakeRejectsOtherAuthMethodsBeforeAnyAgent(string authMethod)
+    {
+        await using var fixture = new OpenClawRecoveryWssFixture { AuthMethodOverride = authMethod };
+        await fixture.StartAsync();
+        var connection = AgentRuntimeConnection.Create(Guid.NewGuid(), Guid.NewGuid(), AgentRuntimeKind.OpenClaw,
+            "synthetic import", fixture.Endpoint, null, null, fixture.Configuration, DateTimeOffset.UtcNow);
+        var material = new OpenClawPairedMaterial { PrivateSeedBase64 = fixture.Material.PrivateSeedBase64,
+            DeviceToken = fixture.Material.DeviceToken, DeviceTokenOnly = true };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var error = await Assert.ThrowsAsync<OpenClawTransportException>(() => fixture.ClientFactory(
+            new(new HashSet<string> { OpenClawRecoveryWssFixture.DnsName })).ConnectAsync(connection, material, deadline.Token));
+        Assert.Equal("openclaw_handshake_rejected", error.Code);
+        Assert.Equal(0, fixture.Agents);
+        Assert.Equal(0, fixture.Waits);
+    }
     [Fact]
     public async Task FixtureAcceptsProductionSignedSessionOverPinnedTls()
     {

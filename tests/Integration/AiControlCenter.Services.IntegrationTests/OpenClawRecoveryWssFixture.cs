@@ -54,6 +54,7 @@ internal sealed class OpenClawRecoveryWssFixture : IAsyncDisposable
     internal string? IdempotencyKey { get; private set; }
     internal string? InputHash { get; private set; }
     internal string? ClientFailureCategory;
+    internal string? AuthMethodOverride;
     internal TaskCompletionSource FirstWait { get; } = Signal();
     internal TaskCompletionSource ReleaseTimeout { get; } = Signal();
     internal TaskCompletionSource SecondWait { get; } = Signal();
@@ -105,7 +106,9 @@ internal sealed class OpenClawRecoveryWssFixture : IAsyncDisposable
             Assert.Equal("operator", parameters.GetProperty("role").GetString());
             Assert.Equal(Scopes, parameters.GetProperty("scopes").EnumerateArray().Select(v => v.GetString()).ToArray());
             Assert.Empty(parameters.GetProperty("caps").EnumerateArray());
-            var supplied = parameters.GetProperty("auth").GetProperty("token").GetString()!;
+            var auth = parameters.GetProperty("auth");
+            var deviceTokenOnly = auth.TryGetProperty("deviceToken", out var explicitDeviceToken);
+            var supplied = deviceTokenOnly ? explicitDeviceToken.GetString()! : auth.GetProperty("token").GetString()!;
             if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(Material.DeviceToken), Encoding.UTF8.GetBytes(supplied)))
                 throw new InvalidOperationException("Synthetic paired-device authentication failed.");
             var device = parameters.GetProperty("device");
@@ -122,7 +125,7 @@ internal sealed class OpenClawRecoveryWssFixture : IAsyncDisposable
             {
                 type = "hello-ok",
                 protocol = 4,
-                auth = new { role = "operator", scopes = Material.Scopes },
+                auth = new { method = AuthMethodOverride ?? (deviceTokenOnly ? "device-token" : "token"), role = "operator", scopes = Material.Scopes },
                 features = new { methods = Methods }
             }, context.RequestAborted);
             var request = await Receive(socket, context.RequestAborted);

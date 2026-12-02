@@ -32,8 +32,13 @@ internal sealed class ProviderCredentialProtector(IDataProtectionProvider provid
     private IDataProtector OAuthProtector(OAuthVerifierProtectionContext context) =>
         provider.CreateProtector(RootPurpose, "oauth-pkce-verifier", "v1",
             context.Provider.ToString(), context.OwnerUserId.ToString("N"), context.FlowId.ToString("N"));
-    private IDataProtector RuntimeProtector(RuntimeSecretProtectionContext context) =>
-        provider.CreateProtector(RootPurpose, "runtime-secret", "v1", context.RuntimeType.ToString(),
+    private IDataProtector RuntimeProtector(RuntimeSecretProtectionContext context)
+    {
+        var protector = provider.CreateProtector(RootPurpose, "runtime-secret", "v1", context.RuntimeType.ToString(),
             context.OwnerUserId.ToString("N"), context.ConnectionId.ToString("N"),
             context.SecretVersion.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return context.ProfileRevision is { } revision
+            ? protector.CreateProtector("openclaw-profile", revision.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            : protector;
+    }
 }

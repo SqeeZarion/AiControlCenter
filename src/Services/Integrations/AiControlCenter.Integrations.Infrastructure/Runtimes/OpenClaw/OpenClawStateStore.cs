@@ -78,12 +78,13 @@ internal sealed class OpenClawCredentialStore(IServiceScopeFactory scopes, IProv
         var credential = version.HasValue ? await query.SingleOrDefaultAsync(x => x.CredentialVersion == version, token)
             : await query.OrderByDescending(x => x.CredentialVersion).FirstOrDefaultAsync(token);
         if (credential is null || credential.RevokedAt is not null || credential.EndpointHash != endpoint.Hash
+            || credential.ProfileRevision is { } revision && revision != connection.ConfigurationRevision
             || (expectedEndpointHash is not null && endpoint.Hash != expectedEndpointHash))
             throw new OpenClawTransportException("openclaw_credentials_unavailable");
         try
         {
             var material = JsonSerializer.Deserialize<OpenClawPairedMaterial>(protector.UnprotectRuntimeSecret(credential.ProtectedMaterial,
-                new(AgentRuntimeKind.OpenClaw, owner, id, credential.CredentialVersion)))
+                new(AgentRuntimeKind.OpenClaw, owner, id, credential.CredentialVersion, credential.ProfileRevision)))
                 ?? throw new OpenClawTransportException("openclaw_credentials_unavailable");
             ValidateMaterial(material);
             return (connection, credential.CredentialVersion, material);

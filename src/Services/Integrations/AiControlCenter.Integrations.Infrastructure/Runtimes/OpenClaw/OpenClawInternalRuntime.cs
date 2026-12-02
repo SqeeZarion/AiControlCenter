@@ -48,6 +48,9 @@ internal sealed class OpenClawInternalRuntime(OpenClawCredentialStore credential
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, executionDeadline.Token);
             ct = linked.Token;
             var loaded = await credentials.LoadAsync(request.OwnerUserId, connectionId, null, null, ct);
+            using (var profile = JsonDocument.Parse(loaded.Connection.ConfigurationJson))
+                if (profile.RootElement.TryGetProperty("contractVersion", out _))
+                    throw new OpenClawTransportException("openclaw_profile_dispatch_not_enabled");
             var endpoint = OpenClawEndpoint.Validate(loaded.Connection, policy);
             RequireActiveDeadline(request);
             await using var session = await sessions.ConnectAsync(loaded.Connection, loaded.Material, ct);

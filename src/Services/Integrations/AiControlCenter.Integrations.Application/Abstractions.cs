@@ -63,7 +63,7 @@ public sealed record ProviderCredentialProtectionContext(
 public sealed record OAuthVerifierProtectionContext(
     AiProviderKind Provider, Guid OwnerUserId, Guid FlowId);
 public sealed record RuntimeSecretProtectionContext(
-    AgentRuntimeKind RuntimeType, Guid OwnerUserId, Guid ConnectionId, int SecretVersion);
+    AgentRuntimeKind RuntimeType, Guid OwnerUserId, Guid ConnectionId, int SecretVersion, int? ProfileRevision = null);
 
 public interface IAgentRuntimeConnectionRepository
 {

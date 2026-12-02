@@ -7,6 +7,7 @@ internal sealed class OpenClawPairedMaterial
 {
     public required string PrivateSeedBase64 { get; init; }
     public required string DeviceToken { get; init; }
+    public bool DeviceTokenOnly { get; init; }
     public string[] Scopes { get; init; } = ["operator.read", "operator.write"];
     public override string ToString() => "[protected OpenClaw paired material]";
 }

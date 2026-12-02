@@ -1,5 +1,77 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## PASS — OpenClaw profile and paired-device import, handshake only — 2026-12-02
+
+Baseline: `feature/stage-5.1-runtime-adapters`, HEAD `c8c668e3ebe7f63f445d652644b99121f5e3b174`, clean working tree. **Stage 5.1 partially completed.** OpenClaw remains **Unsupported / VerifiedContract=false / SupportsStart=false**. No approval, UI, production selection or execution dispatch is added.
+
+### Profile and management contract
+
+- Owner-scoped `GET/PUT /v1/agent-runtimes/{id}/openclaw-profile`. Gateway uses its existing `/api/integrations` prefix. PUT uses the existing **AdminOrDeveloper + PasswordChanged** management policy; foreign owner/runtime is 404. GET is authenticated and owner-scoped. `Version` is the existing optimistic connection version; **ProfileRevision** is the server-controlled monotonic `ConfigurationRevision`, not a client-assigned counter.
+- Profile contract `aicontrolcenter.openclaw.connection.v1`: allowlisted HTTPS Gateway endpoint (mapped to **WSS**, never ws), `protocolVersion=4`, canonical prepared `agentId`, explicit `instructionMode=AdditionalSystemInstructions`, and `tlsPolicy=SystemTrust` or `PinnedCertificate` with a 64-hex SHA-256 certificate pin. TLS hostname/date checks, normal trust validation or explicit pin, no redirects/proxy, existing connect/handshake/message bounds remain. Profile JSON is closed; model/tools settings are not accepted or attested.
+- `POST /v1/agent-runtimes/{id}/openclaw-device-credentials` accepts only write-only `privateSeedBase64` (Ed25519 32-byte private seed), `deviceToken`, and the expected `profileRevision`. The same AdminOrDeveloper policy and JWT-derived owner apply. Unknown fields, including bootstrap/Admin credential fields, are not accepted. The generic connection Secret field now rejects OpenClaw imports with `openclaw_requires_paired_device_import`.
+- Only an **already paired** identity/token is accepted. No pairing or credential export API exists. Import sends **auth.deviceToken**, not shared auth.token/bootstrapToken/password; it requires a signed protocol-v4 handshake with `auth.method=device-token`, role operator and exactly the requested `operator.read/write` session scopes. It never sends agent/agent.wait/model requests. Pinned [connect/auth contract](https://github.com/openclaw/openclaw/blob/847611dcaa3bf0e2783335f961dd1fd0580e4d9f/packages/gateway-protocol/src/schema/frames.ts#L77).
+- Before verification, the service snapshots profile/hash and latest credential version. After successful bounded handshake it locks the owned connection row and rechecks both before INSERT. The whole verification has one **20-second** deadline (existing connect/handshake limits are not extended); DB operations/locks are independently bounded. Failed authentication, unavailable Gateway, deadline/caller cancellation or concurrent profile changes do not activate/consume a candidate version or overwrite the previous protected material. Error responses/logging expose only safe codes/metadata.
+- Credentials reuse Data Protection, now additionally bound to **profile revision**, on top of runtime/owner/connection/credential version. Public DTOs contain configuration, versions, matching status and the successful-import timestamp only. They do not contain private identity, device token, protected material or raw handshake frames. `CredentialsMatchProfile` is a local binding check, not an entitlement/execution/remote-policy attestation.
+- `POST /v1/agent-runtimes/{id}/openclaw-device-credentials/validate` opens a new WSS using the saved pinned version; it performs handshake/dispose only and does not rotate credentials. Profile changes invalidate the local match; reimport/reverification is explicit. Neither profile changes nor new imports rewrite old credential records/execution bindings. A→B→A does not resurrect an old revision. Legacy crypto purposes remain unchanged when ProfileRevision is null.
+- New versioned profiles are explicitly rejected by the **internal** Start foundation (`openclaw_profile_dispatch_not_enabled`) as well as the unchanged unsupported public adapter. The stored agentId/mode are onboarding metadata, **not yet wired into execution**. Future admission must verify the prepared upstream agent, model/tools policy and execution mapping; a successful handshake is not that proof.
+
+### Migration and regressions
+
+Integrations-only migration **`20261201224706_AddOpenClawCredentialProfileRevision`** adds one nullable integer column on `openclaw_device_credentials`; no backfill, grant or automatic legacy activation. The upgrade test starts from `20261129195611_AddOpenClawInternalBindings` with a stored legacy protected credential, applies the migration and confirms unchanged payload, decryptability, null legacy revision and no pending model changes. Only isolated test PostgreSQL was migrated. The n8n E2E fixture's expected migration history was extended; n8n runtime behavior was not changed and its full E2E was not rerun in this pass.
+
+A real RED→GREEN issue was found by the authenticated profile-PUT/import regression: jsonb changes JSON formatting, so raw-string comparison falsely bumped the revision for an identical profile (import then returned 409). SetProfile now compares typed configuration plus endpoint. `SameProfilePutAfterJsonbRoundTripPreservesRevisionAndCurrentCredential` and the API policy cases passed **4/4** after the fix. Real changes still increment the revision.
+
+New regression coverage includes owner/connection/runtime isolation, non-manager 403 and foreign Admin 404 for profile/import, Developer owner 200, unsupported endpoints, failed credential replacement preserving the prior version, barrier-synchronized profile change during handshake, immutable terminal history, missing migration fail-closed, bounded timeout versus caller cancellation, encryption-purpose isolation and response/log redaction. WSS-double cases reject shared-token/bootstrap auth methods before any agent call.
+
+### New real OpenClaw evidence — final snapshot
+
+`OpenClawTransportE2eTests.PairedDeviceImportAndStoredReconnectNeverDispatchAgentOrModel` passed on project **`aicc-oc-transport-836a799bf7`**. Real OpenClaw **2026.11.3**, revision `847611dcaa3bf0e2783335f961dd1fd0580e4d9f`, official image `ghcr.io/openclaw/openclaw@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b`. Separate native .NET probe and Gateway containers use WSS on an internal network, no host ports, synthetic keys and project-local PostgreSQL/volumes. Official pairing/approval is performed **outside the application**, using the existing fixture; the transport receives no Gateway shared/Admin token.
+
+Connection: `0ed2d4be-df74-4580-a401-ca3cea85a5ef`; server profile revision **2**; credential version **1**. Production management implementation imported the paired material, persisted it encrypted with the revision-bound purpose and reconnected from storage via a fresh WSS. Assertions: **2 successful device-token handshakes / 0 agent / 0 agent.wait / 0 model or catalog requests / 0 local execution bindings / 0 upstream Runs**. The backend's request counter and the runtime's read-only execution audit were checked; no raw material/body was emitted as evidence. The project was stopped, its volumes preserved; main stack/DB/credentials were untouched.
+
+This is a **management-service/transport E2E**, not a Gateway/Worker execution E2E or Compose smoke of all application images. HTTP authorization/API behavior was separately verified on the application test host with real JWT authorization/PostgreSQL and a controlled handshake double. Prepared agent existence/rules, models/tools, production dispatch, stop and Gateway-process restart recovery are not proven by onboarding. No real LLM/external model API or generation was used.
+
+### Final new verification results
+
+- Focused unit/runtime adapter regressions: **103/103 passed**, skipped 0 (includes 12 new profile/encryption cases).
+- Focused PostgreSQL/API/TLS/legacy OpenClaw/Hermes integration regressions: **65/65 passed**, skipped 0.
+- Final real handshake-only E2E above: **1/1 passed**, skipped 0. An earlier handshake-only project also passed before the jsonb correction; it is not substituted for this final-snapshot run.
+- Architecture: **3/3 passed**. Release solution build: **0 warnings / 0 errors**. Integrations EF pending-model check: **none**, using a synthetic non-listening design-time connection.
+- Initial integration fixtures failed on a duplicate display name and pre-jsonb versus persisted-JSON comparison; those fixtures were corrected. A parallel build attempt hit a Windows testhost DLL lock; final build/tests ran without that lock. These attempts are not counted as successful evidence.
+- Commands: `rtk dotnet build AiControlCenter.sln --configuration Release --no-restore --disable-build-servers --maxcpucount:2`; unit project filter `FullyQualifiedName~OpenClaw|FullyQualifiedName~AgentRuntimeConnectionServiceTests|FullyQualifiedName~AgentRuntimeAdapterTests`; integration filter `FullyQualifiedName~OpenClawOnboardingTests|FullyQualifiedName~OpenClawRecoveryWssFixtureTests|FullyQualifiedName~OpenClawFoundationTests|FullyQualifiedName~OpenClawWorkerRecoveryTests|FullyQualifiedName~HermesExecutionControlTests`; real E2E filter `FullyQualifiedName~PairedDeviceImportAndStoredReconnectNeverDispatchAgentOrModel`; `rtk dotnet ef migrations has-pending-model-changes --project src/Services/Integrations/AiControlCenter.Integrations.Infrastructure --context IntegrationsDbContext --configuration Release --no-build`; `rtk git diff --check`.
+
+### Files in this candidate
+
+```text
+docs/verification/stage-5.1-acceptance.md
+src/Services/Integrations/AiControlCenter.Integrations.Api/AgentRuntimeConnectionEndpoints.cs
+src/Services/Integrations/AiControlCenter.Integrations.Api/IntegrationsExceptionHandler.cs
+src/Services/Integrations/AiControlCenter.Integrations.Application/Abstractions.cs
+src/Services/Integrations/AiControlCenter.Integrations.Application/AgentRuntimeConnectionService.cs
+src/Services/Integrations/AiControlCenter.Integrations.Application/OpenClawConnectionManagement.cs
+src/Services/Integrations/AiControlCenter.Integrations.Domain/OpenClawDeviceCredential.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/DependencyInjection.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/Migrations/20261201224706_AddOpenClawCredentialProfileRevision.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/Migrations/20261201224706_AddOpenClawCredentialProfileRevision.Designer.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/Migrations/IntegrationsDbContextModelSnapshot.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawConnectionManagement.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawContracts.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawEndpoint.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawInternalRuntime.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawStateStore.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/OpenClawWebSocketSession.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Security/ProviderCredentialProtector.cs
+tests/Fixtures/AiControlCenter.OpenClawTransportProbe/OpenClawOnboardingProbe.cs
+tests/Fixtures/AiControlCenter.OpenClawTransportProbe/Program.cs
+tests/Fixtures/OpenClawTransport/setup.mjs
+tests/Integration/AiControlCenter.Services.IntegrationTests/N8nGatewayWorkerE2eTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawOnboardingTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawRecoveryWssFixture.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawRecoveryWssFixtureTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawTransportE2eTests.cs
+tests/Unit/AiControlCenter.Integrations.UnitTests/OpenClawProfileTests.cs
+```
+
 ## PASS — internal OpenClaw additional system instructions — 2026-12-02
 
 Baseline: `feature/stage-5.1-runtime-adapters`, HEAD `3885e3466deceb8438c380f5cacb9abf4e16efc7`, clean working tree. **Stage 5.1 partially completed.** This pass implements only an internal instruction contract; OpenClaw remains **Unsupported / VerifiedContract=false / SupportsStart=false** for production selection and dispatch.

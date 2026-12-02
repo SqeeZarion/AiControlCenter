@@ -87,7 +87,7 @@ internal sealed class OpenClawWebSocketSession(ClientWebSocket socket, HttpMessa
                     minProtocol = 4, maxProtocol = 4,
                     client = new { id = "gateway-client", version = "2026.11.3", platform = "linux", mode = "backend", deviceFamily = "server" },
                     role = "operator", scopes = Scopes, caps = NoCaps,
-                    auth = new { token = material.DeviceToken },
+                    auth = new Dictionary<string, string> { [material.DeviceTokenOnly ? "deviceToken" : "token"] = material.DeviceToken },
                     device = new { id = deviceId, publicKey = OpenClawDeviceProof.Base64Url(OpenClawDeviceProof.PublicKey(seed)),
                         signature = OpenClawDeviceProof.Sign(seed, OpenClawDeviceProof.Canonical(deviceId, signedAt, material.DeviceToken, nonce)),
                         signedAt, nonce },
@@ -97,6 +97,7 @@ internal sealed class OpenClawWebSocketSession(ClientWebSocket socket, HttpMessa
             if (OpenClawProtocol.Text(hello, "type") != "hello-ok" || !hello.TryGetProperty("protocol", out var protocol)
                 || !protocol.TryGetInt32(out var version) || version != 4 || !hello.TryGetProperty("auth", out var auth)
                 || OpenClawProtocol.Text(auth, "role") != "operator" || !auth.TryGetProperty("scopes", out var scopes)
+                || material.DeviceTokenOnly && OpenClawProtocol.Text(auth, "method") != "device-token"
                 || scopes.ValueKind != JsonValueKind.Array
                 || !scopes.EnumerateArray().Select(x => x.GetString()).Order().SequenceEqual(Scopes)
                 || !hello.TryGetProperty("features", out var features) || !features.TryGetProperty("methods", out var methods)

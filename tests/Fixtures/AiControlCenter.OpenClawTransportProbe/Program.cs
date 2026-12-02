@@ -33,6 +33,8 @@ try
     var policy = new AgentRuntimeEndpointPolicy(new HashSet<string> { "gateway" });
     var scopeFactory = provider.GetRequiredService<IServiceScopeFactory>();
     var credentials = new OpenClawCredentialStore(scopeFactory, provider.GetRequiredService<IProviderCredentialProtector>(), policy);
+    if (args.Contains("--onboarding-only", StringComparer.Ordinal))
+        return await OpenClawOnboardingProbe.RunAsync(provider, connection, paired, pin, policy, settings, ct);
     await credentials.ImportPairedAsync(connection.OwnerUserId, connection.Id, 1, paired, ct);
     var seed = Convert.FromBase64String(paired.PrivateSeedBase64);
     var deviceId = OpenClawDeviceProof.DeviceId(seed);
@@ -106,6 +108,7 @@ try
 catch (Exception e)
 {
     Console.WriteLine(JsonSerializer.Serialize(new { verdict = "FAIL", type = e.GetType().Name,
-        code = e is OpenClawTransportException typed ? typed.Code : "probe_assertion_failed" })); return 1;
+        code = e is OpenClawTransportException typed ? typed.Code
+            : e is OpenClawConnectionException onboarding ? onboarding.Code : "probe_assertion_failed" })); return 1;
 }
 static void Require(bool value, string code) { if (!value) throw new OpenClawTransportException(code); }

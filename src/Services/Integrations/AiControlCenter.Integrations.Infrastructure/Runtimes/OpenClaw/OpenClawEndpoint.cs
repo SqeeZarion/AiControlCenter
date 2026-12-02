@@ -21,6 +21,12 @@ internal sealed record OpenClawEndpoint(Uri Uri, byte[]? CertificateSha256, stri
                 || connection.Status == AgentRuntimeConnectionStatus.Revoked)
                 throw new OpenClawTransportException("openclaw_endpoint_rejected");
             using var config = JsonDocument.Parse(connection.ConfigurationJson);
+            if (config.RootElement.TryGetProperty("contractVersion", out _))
+            {
+                var profile = OpenClawProfileConfiguration.Parse(connection.ConfigurationJson);
+                return new(new UriBuilder(endpoint) { Scheme = "wss", Port = endpoint.Port }.Uri,
+                    profile.TlsSha256 is null ? null : Convert.FromHexString(profile.TlsSha256), ConfigurationHash(connection));
+            }
             if (config.RootElement.ValueKind != JsonValueKind.Object
                 || config.RootElement.EnumerateObject().Any(p => p.Name != "tlsSha256"))
                 throw new OpenClawTransportException("openclaw_configuration_invalid");

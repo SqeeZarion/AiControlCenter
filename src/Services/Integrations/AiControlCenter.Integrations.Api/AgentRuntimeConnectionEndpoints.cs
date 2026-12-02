@@ -1,4 +1,5 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Text.Json.Serialization;
 using AiControlCenter.Integrations.Application;
 using AiControlCenter.Integrations.Domain;
 using AiControlCenter.Security;
@@ -11,6 +12,13 @@ public sealed record UpdateAgentRuntimeConnectionRequest(string DisplayName, str
     string? Secret, string ConfigurationJson, uint Version);
 public sealed record SetN8nExecutionPermissionRequest(bool Enabled, uint Version);
 public sealed record SetHermesExecutionPermissionRequest(bool Enabled, uint Version);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SetOpenClawProfileRequest(string Endpoint, OpenClawProfileConfiguration Configuration, uint Version);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ImportOpenClawDeviceRequest(string PrivateSeedBase64, string DeviceToken, int ProfileRevision)
+{
+    public override string ToString() => "[OpenClaw paired-device request: material suppressed]";
+}
 
 public static class AgentRuntimeConnectionEndpoints
 {
@@ -47,6 +55,21 @@ public static class AgentRuntimeConnectionEndpoints
             IHermesExecutionControl control, CancellationToken token) => Results.Ok(
                 await control.SetAsync(UserId(context), id, request.Version, request.Enabled, token)))
             .RequireAuthorization(SecurityPolicyNames.AdminOnly);
+        group.MapGet("/{id:guid}/openclaw-profile", async (Guid id, HttpContext context,
+            IOpenClawConnectionManagement management, CancellationToken token) => Results.Ok(
+                await management.GetAsync(UserId(context), id, token)));
+        group.MapPut("/{id:guid}/openclaw-profile", async (Guid id, SetOpenClawProfileRequest request,
+            HttpContext context, IOpenClawConnectionManagement management, CancellationToken token) => Results.Ok(
+                await management.SetProfileAsync(UserId(context), id, new(request.Endpoint, request.Configuration, request.Version), token)))
+            .RequireAuthorization(SecurityPolicyNames.AdminOrDeveloper);
+        group.MapPost("/{id:guid}/openclaw-device-credentials", async (Guid id, ImportOpenClawDeviceRequest request,
+            HttpContext context, IOpenClawConnectionManagement management, CancellationToken token) => Results.Ok(
+                await management.ImportAsync(UserId(context), id, new(request.PrivateSeedBase64, request.DeviceToken, request.ProfileRevision), token)))
+            .RequireAuthorization(SecurityPolicyNames.AdminOrDeveloper);
+        group.MapPost("/{id:guid}/openclaw-device-credentials/validate", async (Guid id, HttpContext context,
+            IOpenClawConnectionManagement management, CancellationToken token) => Results.Ok(
+                await management.VerifyStoredAsync(UserId(context), id, token)))
+            .RequireAuthorization(SecurityPolicyNames.AdminOrDeveloper);
         group.MapDelete("/{id:guid}", async (Guid id, HttpContext context,
             AgentRuntimeConnectionService service, CancellationToken token) =>
         {
