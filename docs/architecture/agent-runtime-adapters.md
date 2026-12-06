@@ -18,7 +18,7 @@ Stage 5.1 додає єдиний versioned контракт делегован�
 
 Агент AiControlCenter з OpenClaw має окреме nullable поле `systemInstructionMode`, яке зберігається в definition та Run snapshot. `AdditionalSystemInstructions` — лише явна згода на доповнення: `SystemPrompt` передається в `agent.extraSystemPrompt`, user input — тільки в `agent.message`. `None`/відсутній режим дозволяє лише відсутній текст. Заміна prompt, невідомий режим, непорожні model routes/tools та більше однієї спроби відхиляються до dispatch, а не тихо нормалізуються. `agentId` та session namespace беруться тільки з погодженого профілю. Нові nullable міграції ControlPlane/Orchestrator нічого не backfill-ять і не надають старим агентам additive consent. Dispatch не відкриває provider/model/tools overrides, pairing, stop або recovery після рестарту OpenClaw Gateway.
 
-Реалізація цього opt-in шляху ще **не підтверджена Compose E2E**: у поточному проході Docker Linux engine недоступний. Попередні transport/bridge докази не є доказом production selection/Start на application images. Stage 5.1 — partially completed.
+Пізніший ізольований Compose-прогін `aicc-oc-start-03a48cc86c` отримав **PASS**: application images зі справжнім OpenClaw і локальним fixed-response backend підтвердили `0 → 1 → 1`; після revoke — `NotStarted` без upstream ID. Прапорець увімкнули лише в тестовому стеку, не в основному; за замовчуванням OpenClaw вимкнений. [Acceptance-звіт](../verification/stage-5.1-acceptance.md) зберігає також історію попереднього **FAILED**. Stage 5.1 — partially completed.
 
 ### Погодження як окремий адміністративний механізм
 
@@ -277,7 +277,7 @@ Component real-n8n тест використовує окремі PostgreSQL і 
 ### Execution PoC blockers
 
 - Hermes v0.23.1: `POST /v1/runs` створює agent turn, а не deterministic no-op. Штатний custom-provider route дозволив fixed-response PoC та Compose Gateway/Worker E2E з локальним backend без зовнішніх model calls. Це не перевірка реальної LLM, stop чи production readiness; `VerifiedContract=false`, `Experimental=true` зберігаються. Новий dispatch потребує окремого owner/connection Admin-допуску, описаного вище.
-- OpenClaw 2026.11.3: transport та локальний fixed-response PoC не замінюють production-path execution proof. Controlled adapter з окремим default-off opt-in і scoped Admin grant реалізовано; його Compose application-images `0 → 1 → 1` ще заблоковано недоступним Docker engine. За замовчуванням `Unsupported`, завжди `VerifiedContract=false`. Реальна LLM, stop та recovery після рестарту OpenClaw Gateway не підтверджені.
+- OpenClaw 2026.11.3: пізніший ізольований Compose application-images прогін `aicc-oc-start-03a48cc86c` підтвердив **PASS / `0 → 1 → 1`** для controlled adapter зі scoped Admin grant і локальним fixed-response backend; після revoke — `NotStarted` без upstream ID. Це доказ тестового стека, не активація в основному: opt-in за замовчуванням вимкнений, `Unsupported` без opt-in і завжди `VerifiedContract=false`. Реальна LLM, stop та recovery після рестарту OpenClaw Gateway не підтверджені; Stage 5.1 — partially completed.
 
 ### Manual browser verification
 
