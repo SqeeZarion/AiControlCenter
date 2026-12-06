@@ -13,6 +13,8 @@ public sealed record UpdateAgentRuntimeConnectionRequest(string DisplayName, str
 public sealed record SetN8nExecutionPermissionRequest(bool Enabled, uint Version);
 public sealed record SetHermesExecutionPermissionRequest(bool Enabled, uint Version);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SetOpenClawExecutionPermissionRequest([property: JsonRequired] bool Enabled);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SetOpenClawProfileRequest(string Endpoint, OpenClawProfileConfiguration Configuration, uint Version);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ImportOpenClawDeviceRequest(string PrivateSeedBase64, string DeviceToken, int ProfileRevision)
@@ -54,6 +56,13 @@ public static class AgentRuntimeConnectionEndpoints
             SetHermesExecutionPermissionRequest request, HttpContext context,
             IHermesExecutionControl control, CancellationToken token) => Results.Ok(
                 await control.SetAsync(UserId(context), id, request.Version, request.Enabled, token)))
+            .RequireAuthorization(SecurityPolicyNames.AdminOnly);
+        group.MapGet("/{id:guid}/openclaw-execution", async (Guid id, HttpContext context,
+            IOpenClawExecutionControl control, CancellationToken token) => Results.Ok(
+                await control.GetAsync(UserId(context), id, token)));
+        group.MapPut("/{id:guid}/openclaw-execution", async (Guid id, SetOpenClawExecutionPermissionRequest request,
+            HttpContext context, IOpenClawExecutionControl control, CancellationToken token) => Results.Ok(
+                await control.SetAsync(UserId(context), id, request.Enabled, token)))
             .RequireAuthorization(SecurityPolicyNames.AdminOnly);
         group.MapGet("/{id:guid}/openclaw-profile", async (Guid id, HttpContext context,
             IOpenClawConnectionManagement management, CancellationToken token) => Results.Ok(

@@ -355,6 +355,45 @@ namespace AiControlCenter.Integrations.Infrastructure.Persistence.Migrations
                     b.ToTable("openclaw_execution_bindings", "integrations");
                 });
 
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.OpenClawExecutionGrant", b =>
+                {
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<Guid>("RuntimeConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("runtime_connection_id");
+
+                    b.Property<DateTimeOffset>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("approved_at");
+
+                    b.Property<string>("ConfigurationHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("configuration_hash");
+
+                    b.Property<int>("CredentialVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("credential_version");
+
+                    b.Property<int>("ProfileRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("profile_revision");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.HasKey("OwnerUserId", "RuntimeConnectionId");
+
+                    b.HasIndex("RuntimeConnectionId");
+
+                    b.ToTable("openclaw_execution_grants", "integrations");
+                });
+
             modelBuilder.Entity("AiControlCenter.Integrations.Domain.ProviderConnection", b =>
                 {
                     b.Property<Guid>("Id")
@@ -668,6 +707,15 @@ namespace AiControlCenter.Integrations.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("AiControlCenter.Integrations.Domain.OpenClawExecutionBinding", b =>
+                {
+                    b.HasOne("AiControlCenter.Integrations.Domain.AgentRuntimeConnection", null)
+                        .WithMany()
+                        .HasForeignKey("RuntimeConnectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.OpenClawExecutionGrant", b =>
                 {
                     b.HasOne("AiControlCenter.Integrations.Domain.AgentRuntimeConnection", null)
                         .WithMany()

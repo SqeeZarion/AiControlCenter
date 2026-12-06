@@ -1,5 +1,68 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## P2 CLOSED — OpenClaw requires explicit enabled, HTTP RED→GREEN — 2026-12-03
+
+Follow-up to the Admin grant review at HEAD `7425928bc172fc917f5c4b08c0e9471c33dd8faf`, starting with `0 staged / 6 modified / 7 untracked`. The existing candidate is preserved. Only `SetOpenClawExecutionPermissionRequest.Enabled` gains `[property: JsonRequired]`; its `JsonUnmappedMemberHandling.Disallow` is retained. No global JSON options, authorization, schema, grant/dispatch implementation or other runtime changes are made.
+
+`MissingEnabledIsRejectedOverHttpWithoutRevokingCurrentGrant` uses the normal integration `WebApplicationFactory`, real JWT Admin-owner authorization, the production endpoint/service and isolated PostgreSQL. It first approves via HTTP, reads the stored metadata, sends `{}` with JSON content type to the same PUT, then reads it again via GET. This is an HTTP proof, not only DTO deserialization; the factory completed normally.
+
+- **RED, old DTO:** **1/1 failed as expected** at the state assertion: `HTTP=200; approved True->False; ApprovedAt unchanged=True; RevokedAt unchanged=False`. The following GET proved that the unintended revoke was persisted, so the request reached the intended endpoint. No factory failure is counted as RED evidence.
+- **GREEN, local JsonRequired:** missing `enabled` returns **400**; GET returns **200**, the same grant remains **Approved=true**, and the complete metadata record (including both pinned versions, ApprovedAt and null RevokedAt) is unchanged.
+- Fresh targeted HTTP/closed-Start tests: **2/2 passed, skipped 0**. The existing `AdminApiUsesServerVersionsAndDoesNotExposeSecretsOrEnableProductionStart` also confirms explicit `true` approval **200**, explicit `false` revoke **200**, and unknown version fields **400**. With a valid grant, OpenClaw remains Unsupported, selection refuses, authenticated gRPC Start returns FailedPrecondition and adds **0 WSS / 0 agent / 0 agent.wait / 0 execution bindings**.
+- Fresh complete OpenClaw approval suite: **23/23 passed, skipped 0**, in Release configuration. The earlier 22-case foundation results below are historical, not this follow-up's new count. No main stack, external model API, real OpenClaw execution or production dispatch is used. **Stage 5.1 partially completed.**
+
+Files changed in this P2 follow-up only: `src/Services/Integrations/AiControlCenter.Integrations.Api/AgentRuntimeConnectionEndpoints.cs`, `tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawExecutionControlTests.cs`, and this acceptance report. Commands: `rtk dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-restore --disable-build-servers --filter 'FullyQualifiedName~MissingEnabledIsRejectedOverHttpWithoutRevokingCurrentGrant|FullyQualifiedName~AdminApiUsesServerVersionsAndDoesNotExposeSecretsOrEnableProductionStart' --logger 'console;verbosity=minimal' --verbosity quiet`; full filter `FullyQualifiedName~OpenClawExecutionControlTests` with `--configuration Release --no-build`; `rtk git diff --check`.
+
+## PASS — OpenClaw Admin grant foundation, production dispatch disabled — 2026-12-03
+
+Baseline: `feature/stage-5.1-runtime-adapters`, HEAD `7425928bc172fc917f5c4b08c0e9471c33dd8faf`, clean tree. **Stage 5.1 partially completed.** This change adds only administrative approval storage/check/revocation. OpenClaw remains **Unsupported / VerifiedContract=false / SupportsStart=false / ControlledExecutionEnabled=false**, including with a current grant. No selection bridge, execution adapter, UI, pairing, stop or Resume was added.
+
+### Contract, binding and concurrency
+
+- Authenticated owner-scoped `GET /api/integrations/v1/agent-runtimes/{id}/openclaw-execution` reads safe approval metadata. `PUT` accepts only `{"enabled":true}` or `{"enabled":false}` and requires **AdminOnly + PasswordChanged**. Developer management of profiles/imports is unchanged; Developer approval/revoke returns **403**, a foreign Admin returns **404**. Unknown version fields in the request are rejected with **400**; the server reads the versions from storage, not the body.
+- Separate `openclaw_execution_grants` rows bind owner + connection to the current monotonic profile revision/configuration hash and latest confirmed, decryptable, non-revoked device-token-only credential version. The profile covers endpoint/TLS, protocol v4, prepared agentId and explicit AdditionalSystemInstructions. Grant rows contain only identities, versions, configuration hash and timestamps; no private key, token, protected material or prompt. This is administrative consent, not a live runtime, upstream-agent/model/tools or execution-contract attestation.
+- Grant read/change uses the same connection-row **FOR NO KEY UPDATE** as profile update/import. Confirmed credential reads additionally hold **FOR SHARE**, serializing with credential-row revocation. PostgreSQL `lock_timeout=3s` and the existing independent **5-second DB deadline** bound operations. Grant operations have no WSS/HTTP transport dependency. Committed profile/credential changes either precede approval and are re-read, or follow it and invalidate the saved binding; no stale supplied object is trusted.
+- Identical profile PUT after PostgreSQL jsonb round-trip preserves the revision/grant. Material changes and credential replacement require renewed approval; A→B→A does not resurrect a previous revision. A failed import does not consume a credential version or invalidate the unchanged binding. An identical approval and repeated revoke preserve their saved timestamps.
+- Missing/stale grant, revoked/unavailable credentials or unavailable storage fail closed. GET returns `approved=false` with a safe code; a grant mutation on storage failure returns typed **503 / openclaw_approval_store_unavailable**. Caller cancellation is not a permission. Revoke changes only the grant, not device-token authorization, stored credentials or execution history; existing observation/recovery is not wired to this approval.
+- Integrations-only migration **20261202230806_AddOpenClawExecutionGrants** creates an empty table with a restrictive connection FK, no backfill/activation. The upgrade regression starts at **20261201224706_AddOpenClawCredentialProfileRevision** with a confirmed credential, applies the new migration and verifies history/payload preservation and default deny. Only isolated test databases were migrated.
+
+### Fresh evidence in this pass
+
+`OpenClawExecutionControlTests`: **22/22 passed, skipped 0** on isolated PostgreSQL. The HTTP/API cases use real JWT authorization and the production approval service, with a handshake-only double for preceding import; no real model/runtime execution is required.
+
+- `DefaultDenyEvenHealthyAndApprovalRequiresVerifiedProfileCredentials`: Healthy does not grant approval; missing credentials cannot be approved.
+- `ApiRejectsDeveloperAndForeignAdmin`: both approval and revoke return 403/404 as scoped above. `OwnerConnectionAndRuntimeIsolationAreNotReplacedByApproval` checks cross-connection/runtime and owner isolation.
+- `GrantUsesPersistedVersionsSurvivesRestartAndIdenticalJsonbPut`, `ProfileChangesAndChangingBackNeverReactivateGrant` and `CredentialReplacementRequiresNewApprovalAndFailedReplacementPreservesGrant`: persisted versions/restart, identical PUT, endpoint/agent/TLS changes, A→B→A and successful/failed credential rotation.
+- `ConcurrentProfileCommitWinsBeforeApprovalAndCannotApproveStaleCredentials` and `ConcurrentCredentialRevocationIsObservedBeforeApprovalCanCommit` use independent scopes/transactions and observe actual **pg_blocking_pids / Lock wait** before releasing the blocker. Approval then refuses the invalidated credential without inserting a grant. No fixed-delay ordering assumption is used. Concurrent approvals retain one grant; the lock-timeout regression confirms no overwrite of an existing grant.
+- `RevokePreservesCredentialAndTerminalExecutionHistory` verifies unchanged serialized credential/terminal binding, repeated revoke, and a successful subsequent stored-credential verification. `RevokedOrUndecryptableCredentialCannotKeepOrReceiveApproval`, `MissingMigrationOrUnavailableStorageFailClosed` and the upgrade case cover fail-closed conditions.
+- `AdminApiUsesServerVersionsAndDoesNotExposeSecretsOrEnableProductionStart`: Admin approval/revoke **200**; forged version fields **400**. With a current grant, the public DTO remains Unsupported with all three execution flags false, selection resolution fails, authenticated gRPC validation is unavailable, and production gRPC Start returns **FailedPrecondition**. There are **0 additional WSS connections / 0 agent / 0 agent.wait / 0 execution bindings**. No model execution path is entered. Grant CRUD itself does not handshake. This is an isolated API/gRPC component regression, **not** a real OpenClaw or Gateway/Worker execution E2E and not a new 0→1→1 proof.
+
+Fresh focused unit/runtime regressions: **103/103**; architecture: **3/3**; Release solution build: **0 warnings / 0 errors**; Integrations EF pending-model check: **none**. The initial 18-case approval run had **5 failures** from in-memory versus PostgreSQL timestamp precision. The service now reloads the saved grant before returning; assertions were not weakened. A subsequent 21-case run passed, and the final 22-case run also includes credential-row revocation overlap. These earlier runs are not substituted for final evidence.
+
+Final related integration regressions on the same final Release build: **72/72 passed, skipped 0** — OpenClaw onboarding/WSS foundation/Worker recovery, Hermes control and the n8n Gateway/Worker E2E suite (real isolated n8n **2.47.5**, deterministic JWT workflows without AI). Filter: `FullyQualifiedName~OpenClawOnboardingTests|FullyQualifiedName~OpenClawRecoveryWssFixtureTests|FullyQualifiedName~OpenClawFoundationTests|FullyQualifiedName~OpenClawWorkerRecoveryTests|FullyQualifiedName~HermesExecutionControlTests|FullyQualifiedName~N8nGatewayWorkerE2eTests`. Total focused integration results are **22 new + 72 related**, not a full backend suite. The n8n evidence is a regression of its existing path, not OpenClaw execution proof. Final `git diff --check` and all-candidate conflict/secret/artifact scans passed.
+
+The earlier real onboarding E2E remains historical handshake-only evidence, not a newly repeated runtime test. The main stack, its DB/credentials/volumes were not changed. No external model API was called. n8n/Hermes production code and gates are untouched; the n8n Gateway/Worker test changes only its exact expected Integrations migration history for the new table.
+
+Commands: Release solution `rtk dotnet build AiControlCenter.sln --configuration Release --no-restore --disable-build-servers --maxcpucount:2`; approval test filter `FullyQualifiedName~OpenClawExecutionControlTests` with `--configuration Release --no-build`; existing unit filter `FullyQualifiedName~OpenClaw|FullyQualifiedName~AgentRuntimeConnectionServiceTests|FullyQualifiedName~AgentRuntimeAdapterTests`; Integrations `rtk dotnet ef migrations has-pending-model-changes --project src/Services/Integrations/AiControlCenter.Integrations.Infrastructure --context IntegrationsDbContext --configuration Release --no-build` with a synthetic non-listening design-time connection.
+
+### Files in this candidate
+
+```text
+docs/architecture/agent-runtime-adapters.md
+docs/verification/stage-5.1-acceptance.md
+src/Services/Integrations/AiControlCenter.Integrations.Api/AgentRuntimeConnectionEndpoints.cs
+src/Services/Integrations/AiControlCenter.Integrations.Application/OpenClawExecutionControl.cs
+src/Services/Integrations/AiControlCenter.Integrations.Domain/OpenClawExecutionGrant.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/DependencyInjection.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/OpenClawExecutionGrantConfiguration.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/Migrations/20261202230806_AddOpenClawExecutionGrants.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/Migrations/20261202230806_AddOpenClawExecutionGrants.Designer.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Persistence/Migrations/IntegrationsDbContextModelSnapshot.cs
+src/Services/Integrations/AiControlCenter.Integrations.Infrastructure/Runtimes/OpenClaw/PostgresOpenClawExecutionControl.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/OpenClawExecutionControlTests.cs
+tests/Integration/AiControlCenter.Services.IntegrationTests/N8nGatewayWorkerE2eTests.cs
+```
+
 ## PASS — OpenClaw profile and paired-device import, handshake only — 2026-12-02
 
 Baseline: `feature/stage-5.1-runtime-adapters`, HEAD `c8c668e3ebe7f63f445d652644b99121f5e3b174`, clean working tree. **Stage 5.1 partially completed.** OpenClaw remains **Unsupported / VerifiedContract=false / SupportsStart=false**. No approval, UI, production selection or execution dispatch is added.

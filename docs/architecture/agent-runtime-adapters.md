@@ -8,6 +8,17 @@ Stage 5.1 додає єдиний versioned контракт делегован�
 
 `NativeOpenAI` — історична назва persisted enum. У UI він називається **Native Worker** і означає чинний Stage 5 шлях через Worker та owner-scoped provider routes; це не прямий виклик OpenAI.
 
+## OpenClaw: адміністративне погодження без відкриття dispatch
+
+OpenClaw залишається **Unsupported / VerifiedContract=false / SupportsStart=false** навіть із чинним grant. Погодження зберігає лише згоду адміністратора на конкретне локальне підключення; selection, production Start, pairing, model/tools admission та UI цим механізмом не відкриваються. Handshake не доводить існування upstream-агента, його правила чи model/tools policy.
+
+- `GET /api/integrations/v1/agent-runtimes/{id}/openclaw-execution` — автентифіковане owner-scoped читання `approved/code` і безпечних версій/timestamps. `approved=true` не є execution capability.
+- `PUT` того самого URL з **лише** `{"enabled":true}` або `{"enabled":false}` — **AdminOnly + PasswordChanged**, owner із JWT. Developer може керувати profile/import за попередньою політикою, але тут отримує 403; чужий Admin — 404. Поля revision/credential version у body не приймаються.
+- Сервер під connection-row `FOR NO KEY UPDATE` читає поточний профіль та останню підтверджену, decryptable, невідкликану device-token-only версію credentials. Окрема таблиця `openclaw_execution_grants` містить тільки owner/connection, profile revision, credential version, configuration hash і timestamps — без prompt, private identity або token. Профільна ревізія/hash охоплюють endpoint/TLS policy, protocol v4, prepared agentId та явну additive instruction policy.
+- Ідентичний profile PUT після jsonb round-trip не змінює ревізію й не скасовує grant. Суттєва зміна або нова версія credentials потребують нового погодження; A→B→A не відновлює стару ревізію. Це не перевірка живої доступності або віддаленого відкликання token.
+- Profile update, перевірений credential INSERT і зміна grant серіалізуються одним connection-row lock; читання підтвердженої credential row додатково бере `FOR SHARE`, узгоджуючись із її відкликанням. Lock timeout — 3 секунди, незалежний DB deadline — 5 секунд; WSS/HTTP під цим lock не викликаються. GET відмовляє через `approved=false` при відсутньому/застарілому grant або недоступному сховищі; зміна grant при storage failure повертає typed 503. Міграція створює порожню таблицю без backfill.
+- Revoke змінює лише grant: не відкликає device token, не змінює credential rows чи execution history. Поточний recovery-процес не залежить від цього погодження. Перевірка є point-in-time читанням; її майбутнє використання безпосередньо перед Start та семантика dispatch/revoke залишаються окремою задачею. У цьому проході Start не має дозволеного порядку гонки, бо він закритий незалежно від grant.
+
 ## Внутрішнє відновлення OpenClaw — без допуску нового dispatch
 
 OpenClaw залишається **Unsupported**: production adapter не рекламує `SupportsStart`, вибір connection та публічний Start закриті. Внутрішня observation/recovery capability не є approval, pairing, stop або Resume і не змінює n8n/Hermes.

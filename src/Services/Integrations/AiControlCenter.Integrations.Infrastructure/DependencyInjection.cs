@@ -73,6 +73,7 @@ public static class DependencyInjection
         services.AddScoped<IOpenClawExecutionRecovery, OpenClawExecutionRecovery>();
         services.AddSingleton(new OpenClawOnboardingOptions());
         services.AddScoped<IOpenClawConnectionManagement, OpenClawConnectionManagement>();
+        services.AddScoped<IOpenClawExecutionControl, PostgresOpenClawExecutionControl>();
         services.AddOptions<ProviderConnectionFeatureOptions>()
             .Bind(configuration.GetSection(ProviderConnectionFeatureOptions.SectionName));
         services.AddScoped<ProviderConnectionFeatureAccess>();
