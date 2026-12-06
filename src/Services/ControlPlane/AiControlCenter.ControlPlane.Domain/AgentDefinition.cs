@@ -55,7 +55,8 @@ public sealed class AgentDefinition
         decimal? maxEstimatedCostUsd = null,
         int maxAttempts = 1,
         AgentRuntimeType runtimeType = AgentRuntimeType.NativeOpenAI,
-        Guid? runtimeConnectionId = null)
+        Guid? runtimeConnectionId = null,
+        string? systemInstructionMode = null)
     {
         Id = RequireId(id, nameof(id));
         DirectionId = RequireId(directionId, nameof(directionId));
@@ -66,6 +67,7 @@ public sealed class AgentDefinition
         ExecutionType = ValidateExecutionType(executionType);
         RuntimeType = ValidateRuntime(executionType, runtimeType, runtimeConnectionId);
         RuntimeConnectionId = NormalizeRuntimeConnection(executionType, runtimeType, runtimeConnectionId);
+        SystemInstructionMode = systemInstructionMode;
         ApplyAiConfiguration(executionType, systemPrompt, modelRoutesJson, toolPolicyJson,
             maxInputTokens, maxOutputTokens, maxEstimatedCostUsd, maxAttempts);
         CreatedAt = now.ToUniversalTime();
@@ -83,6 +85,7 @@ public sealed class AgentDefinition
     public AgentRuntimeType RuntimeType { get; private set; } = AgentRuntimeType.NativeOpenAI;
     public Guid? RuntimeConnectionId { get; private set; }
     public string? SystemPrompt { get; private set; }
+    public string? SystemInstructionMode { get; private set; }
     public string? ModelRoutesJson { get; private set; }
     public string? ToolPolicyJson { get; private set; }
     public int? MaxInputTokens { get; private set; }
@@ -113,10 +116,11 @@ public sealed class AgentDefinition
         decimal? maxEstimatedCostUsd = null,
         int maxAttempts = 1,
         AgentRuntimeType runtimeType = AgentRuntimeType.NativeOpenAI,
-        Guid? runtimeConnectionId = null) =>
+        Guid? runtimeConnectionId = null,
+        string? systemInstructionMode = null) =>
         new(id, directionId, name, code, description, status, executionType, now, systemPrompt,
             modelRoutesJson, toolPolicyJson, maxInputTokens, maxOutputTokens, maxEstimatedCostUsd, maxAttempts,
-            runtimeType, runtimeConnectionId);
+            runtimeType, runtimeConnectionId, systemInstructionMode);
 
     //оновлення агента
     public void Update(
@@ -135,7 +139,8 @@ public sealed class AgentDefinition
         decimal? maxEstimatedCostUsd = null,
         int maxAttempts = 1,
         AgentRuntimeType runtimeType = AgentRuntimeType.NativeOpenAI,
-        Guid? runtimeConnectionId = null)
+        Guid? runtimeConnectionId = null,
+        string? systemInstructionMode = null)
     {
         EnsureNotArchived();
         var validatedDirectionId = RequireId(directionId, nameof(directionId));
@@ -153,6 +158,7 @@ public sealed class AgentDefinition
         ExecutionType = validatedExecutionType;
         RuntimeType = ValidateRuntime(validatedExecutionType, runtimeType, runtimeConnectionId);
         RuntimeConnectionId = NormalizeRuntimeConnection(validatedExecutionType, runtimeType, runtimeConnectionId);
+        SystemInstructionMode = systemInstructionMode;
         ApplyAiConfiguration(validatedExecutionType, systemPrompt, modelRoutesJson, toolPolicyJson,
             maxInputTokens, maxOutputTokens, maxEstimatedCostUsd, maxAttempts);
         Touch(now);
@@ -299,10 +305,14 @@ public sealed class AgentDefinition
         if (type == AgentExecutionType.Test)
         {
             SystemPrompt = ModelRoutesJson = ToolPolicyJson = null;
+            SystemInstructionMode = null;
             MaxInputTokens = MaxOutputTokens = null; MaxEstimatedCostUsd = null; MaxAttempts = 1; return;
         }
         prompt = prompt?.Trim(); routes = routes?.Trim(); tools = tools?.Trim();
-        if (string.IsNullOrWhiteSpace(prompt) || prompt.Length > SystemPromptMaxLength) throw new ArgumentException("AI system prompt is required.");
+        if (RuntimeType == AgentRuntimeType.OpenClaw)
+            ValidateOpenClawConfiguration(SystemInstructionMode, prompt, routes, tools, maxAttempts);
+        else if (SystemInstructionMode is not null || string.IsNullOrWhiteSpace(prompt) || prompt.Length > SystemPromptMaxLength)
+            throw new ArgumentException("AI system prompt is required; instruction mode is reserved for OpenClaw.");
         if (RuntimeType == AgentRuntimeType.NativeOpenAI
             && (string.IsNullOrWhiteSpace(routes) || routes.Length > ConfigurationJsonMaxLength))
             throw new ArgumentException("AI model routes are required for the native runtime.");
@@ -320,6 +330,25 @@ public sealed class AgentDefinition
             throw new AgentDefinitionRuleViolationException(
                 "Archived agent must be restored before it can be changed.");
         }
+    }
+
+    public static void ValidateOpenClawConfiguration(string? mode, string? prompt, string? routes, string? tools, int maxAttempts)
+    {
+        if (mode is not (null or "None" or "AdditionalSystemInstructions")
+            || (mode == "AdditionalSystemInstructions" ? string.IsNullOrWhiteSpace(prompt) || prompt.Length > SystemPromptMaxLength : !string.IsNullOrEmpty(prompt))
+            || maxAttempts != 1 || !EmptyArray(routes) || !EmptyArray(tools))
+            throw new ArgumentException("openclaw_agent_configuration_unsupported");
+    }
+
+    private static bool EmptyArray(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return true;
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array && document.RootElement.GetArrayLength() == 0;
+        }
+        catch (System.Text.Json.JsonException) { return false; }
     }
 
     private void Touch(DateTimeOffset now) => UpdatedAt = now.ToUniversalTime();

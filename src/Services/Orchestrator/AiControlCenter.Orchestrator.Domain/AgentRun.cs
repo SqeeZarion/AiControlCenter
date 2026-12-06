@@ -86,6 +86,7 @@ public sealed class AgentRun
             && RuntimeConnectionId is null)
             throw new ArgumentException("Delegated runtime connection is required.", nameof(snapshot));
         SystemPrompt = snapshot.SystemPrompt;
+        SystemInstructionMode = snapshot.SystemInstructionMode;
         ModelRoutesJson = snapshot.ModelRoutesJson;
         ToolPolicyJson = snapshot.ToolPolicyJson;
         MaxInputTokens = snapshot.MaxInputTokens;
@@ -117,6 +118,7 @@ public sealed class AgentRun
     public string RuntimeType { get; private set; } = "NativeOpenAI";
     public Guid? RuntimeConnectionId { get; private set; }
     public string? SystemPrompt { get; private set; }
+    public string? SystemInstructionMode { get; private set; }
     public string? ModelRoutesJson { get; private set; }
     public string? ToolPolicyJson { get; private set; }
     public int? MaxInputTokens { get; private set; }
@@ -433,7 +435,8 @@ public sealed record AgentSnapshot(
     decimal? MaxEstimatedCostUsd = null,
     int MaxAttempts = 1,
     string RuntimeType = "NativeOpenAI",
-    Guid? RuntimeConnectionId = null);
+    Guid? RuntimeConnectionId = null,
+    string? SystemInstructionMode = null);
 
 public sealed class AiProviderAttempt
 {

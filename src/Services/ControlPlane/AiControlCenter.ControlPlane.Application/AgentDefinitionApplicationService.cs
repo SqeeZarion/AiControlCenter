@@ -47,7 +47,7 @@ public sealed class AgentDefinitionApplicationService(
             command.Status, command.ExecutionType, timeProvider.GetUtcNow(), command.SystemPrompt,
             command.ModelRoutesJson, command.ToolPolicyJson, command.MaxInputTokens,
             command.MaxOutputTokens, command.MaxEstimatedCostUsd, command.MaxAttempts,
-            command.RuntimeType, command.RuntimeConnectionId);
+            command.RuntimeType, command.RuntimeConnectionId, command.SystemInstructionMode);
         agents.Add(agent);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return ToDto(agent);
@@ -70,7 +70,7 @@ public sealed class AgentDefinitionApplicationService(
             command.Status, command.ExecutionType, timeProvider.GetUtcNow(), command.SystemPrompt,
             command.ModelRoutesJson, command.ToolPolicyJson, command.MaxInputTokens,
             command.MaxOutputTokens, command.MaxEstimatedCostUsd, command.MaxAttempts,
-            command.RuntimeType, command.RuntimeConnectionId);
+            command.RuntimeType, command.RuntimeConnectionId, command.SystemInstructionMode);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return ToDto(agent);
     }
@@ -181,5 +181,5 @@ public sealed class AgentDefinitionApplicationService(
         agent.ExecutionType, agent.CreatedAt, agent.UpdatedAt, agent.ArchivedAt, agent.Version,
         agent.SystemPrompt, agent.ModelRoutesJson, agent.ToolPolicyJson, agent.MaxInputTokens,
         agent.MaxOutputTokens, agent.MaxEstimatedCostUsd, agent.MaxAttempts,
-        agent.RuntimeType, agent.RuntimeConnectionId);
+        agent.RuntimeType, agent.RuntimeConnectionId, agent.SystemInstructionMode);
 }

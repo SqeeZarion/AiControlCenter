@@ -8,20 +8,32 @@ Stage 5.1 додає єдиний versioned контракт делегован�
 
 `NativeOpenAI` — історична назва persisted enum. У UI він називається **Native Worker** і означає чинний Stage 5 шлях через Worker та owner-scoped provider routes; це не прямий виклик OpenAI.
 
-## OpenClaw: адміністративне погодження без відкриття dispatch
+## OpenClaw: контрольований Start, default deny
 
-OpenClaw залишається **Unsupported / VerifiedContract=false / SupportsStart=false** навіть із чинним grant. Погодження зберігає лише згоду адміністратора на конкретне локальне підключення; selection, production Start, pairing, model/tools admission та UI цим механізмом не відкриваються. Handshake не доводить існування upstream-агента, його правила чи model/tools policy.
+`AgentRuntimes:OpenClawExecution:Enabled` (environment: `AgentRuntimes__OpenClawExecution__Enabled`) має значення **false** за замовчуванням. Без нього OpenClaw залишається Unsupported незалежно від grant. За явного ввімкнення тільки конкретна owner/connection пара з актуальним Admin grant, профілем та підтвердженими paired credentials може пройти selection і Start. `VerifiedContract` не стає true; enabled capabilities залишаються Experimental. Це не атестація існування upstream-агента, моделі чи tools. Підготовлений upstream-агент і його локальні model/tools/fallback policies — відповідальність адміністратора deployment.
+
+Перед вибором connection Integrations перевіряє поточний grant; після approval штатний endpoint `/{id}/validate` оновлює локальний health/admission status. Безпосередньо перед **новим** Start окрема транзакція повторно читає connection під `FOR NO KEY UPDATE`, grant і актуальну credential row під `FOR SHARE`. Перевіряються profile revision/hash, credential version і endpoint policy, після чого виконується унікальний INSERT execution binding. `lock_timeout=3s`, незалежний DB deadline=5s. **Commit binding є межею допуску, до будь-якого WSS/agent.** Відсутнє сховище або неоднозначний commit не дозволяють redispatch.
+
+Якщо revoke закомічено раніше цієї межі, новий або queued Start відхиляється без WSS та нового Integrations binding. Якщо admission commit був першим, revoke не скасовує вже допущений запит: WSS/agent можуть відбутися після повернення revoke. Lock не утримується на час мережевої операції. Це явна межа гонки, а не гарантія миттєвої зупинки. Невідомий результат після claim залишається Ambiguous без retry/fallback/Resume. Прийняте виконання відновлюється через `ReadPersistedExecution` і читає той самий upstream ID, незалежно від нового grant, але з чинними scoped credentials і TLS policy.
+
+Агент AiControlCenter з OpenClaw має окреме nullable поле `systemInstructionMode`, яке зберігається в definition та Run snapshot. `AdditionalSystemInstructions` — лише явна згода на доповнення: `SystemPrompt` передається в `agent.extraSystemPrompt`, user input — тільки в `agent.message`. `None`/відсутній режим дозволяє лише відсутній текст. Заміна prompt, невідомий режим, непорожні model routes/tools та більше однієї спроби відхиляються до dispatch, а не тихо нормалізуються. `agentId` та session namespace беруться тільки з погодженого профілю. Нові nullable міграції ControlPlane/Orchestrator нічого не backfill-ять і не надають старим агентам additive consent. Dispatch не відкриває provider/model/tools overrides, pairing, stop або recovery після рестарту OpenClaw Gateway.
+
+Реалізація цього opt-in шляху ще **не підтверджена Compose E2E**: у поточному проході Docker Linux engine недоступний. Попередні transport/bridge докази не є доказом production selection/Start на application images. Stage 5.1 — partially completed.
+
+### Погодження як окремий адміністративний механізм
+
+Сам grant без окремого server opt-in залишає OpenClaw **Unsupported / VerifiedContract=false / SupportsStart=false**. Погодження зберігає лише згоду адміністратора на конкретне локальне підключення; pairing, model/tools attestation та UI ним не додаються. Handshake не доводить існування upstream-агента, його правила чи model/tools policy.
 
 - `GET /api/integrations/v1/agent-runtimes/{id}/openclaw-execution` — автентифіковане owner-scoped читання `approved/code` і безпечних версій/timestamps. `approved=true` не є execution capability.
 - `PUT` того самого URL з **лише** `{"enabled":true}` або `{"enabled":false}` — **AdminOnly + PasswordChanged**, owner із JWT. Developer може керувати profile/import за попередньою політикою, але тут отримує 403; чужий Admin — 404. Поля revision/credential version у body не приймаються.
 - Сервер під connection-row `FOR NO KEY UPDATE` читає поточний профіль та останню підтверджену, decryptable, невідкликану device-token-only версію credentials. Окрема таблиця `openclaw_execution_grants` містить тільки owner/connection, profile revision, credential version, configuration hash і timestamps — без prompt, private identity або token. Профільна ревізія/hash охоплюють endpoint/TLS policy, protocol v4, prepared agentId та явну additive instruction policy.
 - Ідентичний profile PUT після jsonb round-trip не змінює ревізію й не скасовує grant. Суттєва зміна або нова версія credentials потребують нового погодження; A→B→A не відновлює стару ревізію. Це не перевірка живої доступності або віддаленого відкликання token.
 - Profile update, перевірений credential INSERT і зміна grant серіалізуються одним connection-row lock; читання підтвердженої credential row додатково бере `FOR SHARE`, узгоджуючись із її відкликанням. Lock timeout — 3 секунди, незалежний DB deadline — 5 секунд; WSS/HTTP під цим lock не викликаються. GET відмовляє через `approved=false` при відсутньому/застарілому grant або недоступному сховищі; зміна grant при storage failure повертає typed 503. Міграція створює порожню таблицю без backfill.
-- Revoke змінює лише grant: не відкликає device token, не змінює credential rows чи execution history. Поточний recovery-процес не залежить від цього погодження. Перевірка є point-in-time читанням; її майбутнє використання безпосередньо перед Start та семантика dispatch/revoke залишаються окремою задачею. У цьому проході Start не має дозволеного порядку гонки, бо він закритий незалежно від grant.
+- Revoke змінює лише grant: не відкликає device token, не змінює credential rows чи execution history. Recovery-процес не залежить від цього погодження. Серіалізацію нового dispatch і точну межу гонки описано вище; WSS/HTTP не викликаються під lock.
 
 ## Внутрішнє відновлення OpenClaw — без допуску нового dispatch
 
-OpenClaw залишається **Unsupported**: production adapter не рекламує `SupportsStart`, вибір connection та публічний Start закриті. Внутрішня observation/recovery capability не є approval, pairing, stop або Resume і не змінює n8n/Hermes.
+За default-off конфігурації OpenClaw залишається **Unsupported**: production adapter не рекламує `SupportsStart`, вибір connection та публічний Start закриті. Внутрішня observation/recovery capability не є approval, pairing, stop або Resume і не змінює n8n/Hermes; вона також використовується для вже прийнятого controlled Start.
 
 Authenticated Worker → Integrations `ReadPersistedExecution` приймає тільки локальний execution ID та owner/connection/runtime identity. API key перевіряється до читання; у PostgreSQL звіряються connection owner/runtime та точний binding `(owner, connection, execution)`. Це storage-only шлях із власним скінченним DB deadline: **не створює binding, не читає credentials/prompt, не відкриває WSS, не викликає agent/agent.wait**. Accepted повертає Submitted і збережений upstream ID; Terminal — збережений результат/safe error. OutcomeUnknown, відсутня історія або недоступне сховище повертають Ambiguous, ніколи дозвіл повторити Start. Відкликана connection не стирає право на читання власної історії.
 
@@ -33,7 +45,7 @@ Authenticated Worker → Integrations `ReadPersistedExecution` приймає т
 
 `OpenClawGatewayWorkerRecoveryE2eTests` запускає штатні application entry points на TCP Kestrel: authenticated Gateway → Orchestrator/ControlPlane → справжній RabbitMQ → Worker → authenticated Integrations gRPC → production protocol-v4 session на контрольованому TLS/WSS double. Читання binding, storage transitions, message retry та polling не підмінюються. Цей тест не є Compose smoke application images або перевіркою справжнього OpenClaw runtime/LLM.
 
-Через навмисно закритий production gate потрібен **test-host-only** gRPC interceptor, scoped до однієї synthetic owner/connection пари: він дозволяє fixture selection і передає перший Start внутрішньому foundation. DTO/capabilities залишаються Unsupported / Verified=false / SupportsStart=false; жодного production override немає. Окрема межа сумісності: AI agent definition вимагає SystemPrompt, тоді як внутрішній OpenClaw foundation не підтримує його override. Interceptor явно проєктує лише synthetic fixture request на підтримуваний null-SystemPrompt контракт. Це не production-рішення й не доказ підтримки або безпечного відкидання довільного SystemPrompt; відповідне рішення лишається перед майбутнім approval/adapter PR.
+У цьому історичному recovery fixture default-off gate навмисно лишається закритим, тому використовується **test-host-only** gRPC interceptor, scoped до однієї synthetic owner/connection пари: він дозволяє fixture selection і передає перший Start внутрішньому foundation. DTO/capabilities залишаються Unsupported / Verified=false / SupportsStart=false. Fixture тепер явно позначає additive consent для валідації definition, але interceptor усе ще проєктує тільки synthetic request на старий null-SystemPrompt foundation. Це не доказ production-передачі інструкцій і не заміна потрібного Compose E2E нового controlled adapter без bridge.
 
 Після persisted Accepted interceptor обриває HTTP/2 до повернення ID Worker. Штатний bounded message retry повторно входить у consumer та викликає ReadPersistedExecution, не Start. Це retry **локальної обробки повідомлення/читання**, не повтор generation. Пізніша test re-publication завершеного логічного завдання має новий transport envelope і доводить terminal immutability; її не слід називати AMQP nack/requeue. TLS double перевіряє device token, Ed25519 challenge signature, protocol/role/scopes і повертає корельований terminal receipt/reply з окремими runId/turnId.
 
@@ -265,7 +277,7 @@ Component real-n8n тест використовує окремі PostgreSQL і 
 ### Execution PoC blockers
 
 - Hermes v0.23.1: `POST /v1/runs` створює agent turn, а не deterministic no-op. Штатний custom-provider route дозволив fixed-response PoC та Compose Gateway/Worker E2E з локальним backend без зовнішніх model calls. Це не перевірка реальної LLM, stop чи production readiness; `VerifiedContract=false`, `Experimental=true` зберігаються. Новий dispatch потребує окремого owner/connection Admin-допуску, описаного вище.
-- OpenClaw 2026.11.3: official protocol має authenticated handshake і `agent`/`agent.wait`, але agent method запускає provider-backed turn. Health RPC не замінює execution. Потрібні підтримуваний model backend, явний дозвіл та реалізація/перевірка versioned WS adapter; до цього `Unsupported`, `VerifiedContract=false`, selection disabled. Неофіційний no-op або reverse-engineered REST wrapper не додається.
+- OpenClaw 2026.11.3: transport та локальний fixed-response PoC не замінюють production-path execution proof. Controlled adapter з окремим default-off opt-in і scoped Admin grant реалізовано; його Compose application-images `0 → 1 → 1` ще заблоковано недоступним Docker engine. За замовчуванням `Unsupported`, завжди `VerifiedContract=false`. Реальна LLM, stop та recovery після рестарту OpenClaw Gateway не підтверджені.
 
 ### Manual browser verification
 
@@ -342,7 +354,7 @@ Health probe не запускає Run або AI generation. Поточні pers
 5. Orchestrator `ExternalExecution` dispatch state і safe error;
 6. RabbitMQ Worker consumer і backlog.
 
-`OpenClaw` не треба «виправляти» випадковим REST/CLI wrapper: до реалізації official versioned WebSocket transport він залишається `Unsupported`. Перевірений n8n connection може отримати лише контрольований допуск; це не робить весь runtime production-ready і не змінює Native Worker path.
+`OpenClaw` використовує official versioned WSS transport, не REST/CLI wrapper; без нового opt-in і актуального scoped grant він лишається недоступним для Start. Перевірений n8n connection може отримати лише контрольований допуск; це не робить весь runtime production-ready і не змінює Native Worker path.
 
 ## Threat model і deployment policy
 

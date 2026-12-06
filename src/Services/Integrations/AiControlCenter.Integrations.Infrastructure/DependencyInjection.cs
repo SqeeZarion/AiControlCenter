@@ -63,9 +63,11 @@ public static class DependencyInjection
             configuration, provider.GetRequiredService<AgentRuntimeEndpointPolicy>()));
         services.AddScoped<IN8nExecutionControl, PostgresN8nExecutionControl>();
         services.AddScoped<IAgentRuntimeAdapter, DurableN8nAgentRuntimeAdapter>();
-        services.AddScoped<IAgentRuntimeAdapter, OpenClawAgentRuntimeAdapter>();
-        // Observation/recovery only. The unsupported adapter above still owns all production Start resolution.
+        services.AddOptions<OpenClawExecutionOptions>().Bind(configuration.GetSection("AgentRuntimes:OpenClawExecution"));
+        services.AddScoped<IAgentRuntimeAdapter, ControlledOpenClawAgentRuntimeAdapter>();
+        // Recovery is independent of new-dispatch admission; the adapter above is default-off.
         services.AddScoped<OpenClawCredentialStore>();
+        services.AddScoped<IOpenClawRuntimeCredentials>(provider => provider.GetRequiredService<OpenClawCredentialStore>());
         services.AddScoped<IOpenClawExecutionStore, OpenClawExecutionStore>();
         services.AddSingleton(new OpenClawTransportOptions());
         services.AddScoped<IOpenClawSessionFactory, OpenClawWebSocketSessionFactory>();
@@ -74,6 +76,7 @@ public static class DependencyInjection
         services.AddSingleton(new OpenClawOnboardingOptions());
         services.AddScoped<IOpenClawConnectionManagement, OpenClawConnectionManagement>();
         services.AddScoped<IOpenClawExecutionControl, PostgresOpenClawExecutionControl>();
+        services.AddScoped<IOpenClawControlledAdmission>(provider => (PostgresOpenClawExecutionControl)provider.GetRequiredService<IOpenClawExecutionControl>());
         services.AddOptions<ProviderConnectionFeatureOptions>()
             .Bind(configuration.GetSection(ProviderConnectionFeatureOptions.SectionName));
         services.AddScoped<ProviderConnectionFeatureAccess>();

@@ -31,6 +31,7 @@ public sealed class AgentCatalogGrpcService(AgentDefinitionApplicationService ag
                 DirectionCode = agent.DirectionCode,
                 DirectionVersion = agent.DirectionVersion,
                 SystemPrompt = agent.SystemPrompt ?? string.Empty,
+                SystemInstructionMode = agent.SystemInstructionMode ?? string.Empty,
                 ModelRoutesJson = agent.ModelRoutesJson ?? string.Empty,
                 ToolPolicyJson = agent.ToolPolicyJson ?? string.Empty,
                 MaxInputTokens = agent.MaxInputTokens ?? 0,

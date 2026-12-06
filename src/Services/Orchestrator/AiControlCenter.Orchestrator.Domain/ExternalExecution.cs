@@ -132,6 +132,19 @@ public sealed class ExternalExecution
         Touch(now);
     }
 
+    public bool TryRejectBeforeDispatch(string? errorCode, string? safeError, DateTimeOffset now)
+    {
+        if (IsTerminal || ExternalExecutionId is not null || SubmittedAt is not null
+            || Status is not (ExternalExecutionStatus.Requested or ExternalExecutionStatus.Dispatching)
+            || DispatchState is not (ExternalDispatchState.NotStarted or ExternalDispatchState.DispatchStarted))
+            return false;
+        errorCode = Optional(errorCode, 128, nameof(errorCode));
+        safeError = Optional(safeError, SafeErrorMaxLength, nameof(safeError));
+        DispatchState = ExternalDispatchState.NotStarted;
+        ApplyStatus(ExternalExecutionStatus.Failed, null, errorCode, safeError, now);
+        return true;
+    }
+
     public void ApplyStatus(ExternalExecutionStatus status, string? result, string? errorCode,
         string? safeError, DateTimeOffset now, int? callbackSequence = null, string? callbackHash = null)
     {

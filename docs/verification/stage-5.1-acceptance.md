@@ -1,5 +1,172 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## P2 CLOSED / PASS — explicit preflight evidence and fresh OpenClaw Compose E2E — 2026-12-07
+
+Baseline: `feature/stage-5.1-runtime-adapters`, HEAD `4fac7118b11a93de39fe83985c2402541207ac46`, **0 staged / 35 modified / 6 untracked**. SHA-256 was captured for all 41 existing candidate files. Before this report update they were all unchanged: the fix adds changes only in three previously clean Orchestrator files and one new regression file. The preceding **FAILED** Compose record below is preserved as historical evidence; it is not relabeled PASS. **Stage 5.1 partially completed.**
+
+### Narrow fix and RED → GREEN
+
+The real Worker already reports `Failed / NotStarted / runtime_preflight_failed` on a pre-dispatch FailedPrecondition/InvalidArgument/NotFound RPC rejection. The missing transition was in Orchestrator reporting after its earlier DispatchStarted checkpoint.
+
+- `RunProgressGrpcService` now requires a defined, canonical named dispatch-state string. Omitted/empty values, numeric `0`/unknown defaults and noncanonical text are rejected with InvalidArgument without mutation. The internal command carries `HasExplicitDispatchEvidence`; its default is false, so an application enum's zero/default value is not confirmation.
+- `ReportAsync` considers a pre-dispatch rejection only for **explicit Failed + NotStarted evidence**, not an error-code string. `ExternalExecution.TryRejectBeforeDispatch` allows it only from Requested/Dispatching, without an upstream ID or submitted timestamp and without accepted/unknown dispatch evidence. It retains the supplied safe failure code, records Failed/NotStarted and leaves the upstream ID/result absent.
+- Accepted/running history, a contradictory supplied upstream ID and OutcomeUnknown cannot be downgraded by a late NotStarted report. Existing terminal guards remain; repetitions or late reports do not change result, upstream ID, version or timestamps. Ownership/message identity and the existing transaction/row-lock boundary remain unchanged. No schema, approval, WSS, Worker retry/recovery or public execution-contract change was needed.
+
+`ExternalExecutionPreflightReportingTests.WorkerPreflightRejectionPersistsFailedNotStartedWithoutUpstream` uses the **real Worker consumer, authenticated HTTP/2 reporting service and isolated PostgreSQL**. Only the runtime's preflight rejection is synthetic; no model is called. It verifies the same registered execution, safe error, no upstream ID, Failed Run/Step and completion timestamps.
+
+- **RED before the production fix:** **0 passed / 3 failed / 0 skipped** for OpenClaw, Hermes and n8n. Every failure was exactly **Expected NotStarted / Actual DispatchStarted**. Container startup/migrations and the reporting requests succeeded; this was not an infrastructure failure.
+- **GREEN after the fix:** the new suite passed **21/21, skipped 0**. It covers the three Worker paths, explicit evidence with different safe codes, an application default enum with a matching error string, omitted/default/noncanonical wire values, accepted/running state, all five terminal outcomes, a persisted nonterminal OutcomeUnknown boundary, contradictory upstream identity, wrong message identity, and exact snapshot preservation on replay.
+- Fresh extended integration filter (`ExternalExecutionPreflightReportingTests`, `ExternalExecutionApplicationServiceTests`, `WorkerConsumerTests`, `WorkerRabbitMqTransportTests`, `N8nCallbackSafetyTests`, `HermesExecutionControlTests`): **53/53 passed, skipped 0**. This includes the 21 cases, not 53 additional cases. Fresh Orchestrator unit suite: **30/30 passed, skipped 0**. These are **83 distinct selected tests**; older 36/426 results are not counted as new runs.
+- Fresh Release solution build: **0 warnings / 0 errors**. Orchestrator EF pending-model check: **no changes since the last migration**, using a synthetic nonconnecting design-time configuration. No migration was added for this fix. Whitespace formatting was scoped to the four changed C# files only.
+
+Commands: `rtk dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-restore --disable-build-servers --filter 'FullyQualifiedName~ExternalExecutionPreflightReportingTests.WorkerPreflightRejectionPersistsFailedNotStartedWithoutUpstream' --logger 'console;verbosity=minimal' --verbosity quiet` for RED; class filter `FullyQualifiedName~ExternalExecutionPreflightReportingTests` for GREEN; the six-class filter above with `--configuration Release --no-build` for the extended pass. Orchestrator unit project was run in Release; `rtk dotnet build AiControlCenter.sln --configuration Release --no-restore --disable-build-servers --verbosity quiet` verified the solution.
+
+### Fresh real application-images Compose PASS
+
+Project **`aicc-oc-start-03a48cc86c`** used newly built/tagged application images from this uncommitted candidate, fresh synthetic PostgreSQL/RabbitMQ/volumes/keys, and an isolated internal network (`10.251.224.0/24`, checked with zero overlaps). No main .env or credentials were loaded. All six application containers' image IDs matched their freshly built tags:
+
+| Application | Built and running image ID |
+| --- | --- |
+| Identity | `sha256:088b45007afcc74f674506c86e30b335528d72b914a0ee648053f741cebeea1e` |
+| ControlPlane | `sha256:555d58566a348f425b3479d6f3d1b9f483e182ed506bca35c299096abd7bc623` |
+| Orchestrator | `sha256:616d078365ed23c3e102b9fdec9afb96e2ec54f3faf258f6d1040ffa3e42f8f6` |
+| Integrations | `sha256:e654997af1aa54a661e11cbbf37d360052ddc71c08bc2e24f5e4809ca3d2816f` |
+| Worker | `sha256:34b7c4bc568b8e719a041f8ed952ae93bc97a3ee3ab1b9cef7ab0ab402a417c7` |
+| API Gateway | `sha256:d4886b826ef2db5b4fd93e61a730f64c3e8eeb5b2a6a47cd09e0b924d6c11f62` |
+
+All **10 runtime services were healthy**; four migration jobs and two initialization jobs exited **0**. The authenticated negative gRPC probe also exited 0. The normal migrators populated fresh-schema EF history through ControlPlane `20261206151306_AddAgentSystemInstructionMode`, Orchestrator `20261206151312_AddRunSystemInstructionMode`, Integrations `20261202230806_AddOpenClawExecutionGrants` and Identity `20260823114857_AddRefreshSessions`. This is fresh-schema deployment, not another upgrade test.
+
+The external runtime was real official OpenClaw **2026.11.3**, revision `847611dcaa3bf0e2783335f961dd1fd0580e4d9f`, pinned digest `sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b`. Official pairing outside the application supplied only protocol-v4 operator.read/write device credentials to the application's normal import API. Native WSS used the configured certificate pin. The prepared agent had only a local fixed-response backend, tools denied and no fallback/external routes. The execution option was enabled only in this test project. Real JWT login/password-change and owner Admin approval were used through the normal API Gateway; no test-only selection/Start bridge, authorization substitution, direct database grant/status write, Kestrel application test host or alternative execution transport was used.
+
+| Phase | New measured result |
+| --- | --- |
+| Before grant | Agent creation **400 / RuntimeConnectionUnavailable**; authenticated direct Start **FailedPrecondition / openclaw_approval_required**; OpenClaw storage **0** Runs even after that direct call; **0** Integrations bindings. |
+| Approval and one positive Run | Normal Admin approval **200**, validation **200**, agent creation **201**, Run creation **202**. A deterministic held-backend barrier observed Run/Step **Running** and a persisted Accepted binding before releasing the response. |
+| Successful terminal outcome | Run **48c35f15-41d8-45f2-a0b4-c456bb1ddc98**; ExternalExecution/local binding **d7dfdda3-91e6-fc55-98a0-6179600a4afb**; upstream ID **48c35f1541d845f2a0b4c456bb1ddc98:runtime:1**. Run, Step and ExternalExecution **Succeeded**, binding Terminal, matching persisted result **OPENCLAW_LOCAL_BACKEND_OK**. Exactly **1 binding / 1 upstream Run**. |
+| After revoke | Normal Admin revoke **200**. The saved-agent attempt created local Run **fdb33cba-a529-4cdd-9357-630968af987a** with HTTP **202**, then Run/Step became **Failed** with completion timestamp. Negative ExternalExecution **378285c5-5742-da57-88da-c715294af689** persisted **Failed / runtime_preflight_failed / NotStarted**, upstream ID **NULL**. This is an asynchronous preflight rejection, not a 4xx rejection of local Run creation. |
+| Final counts read AFTER revoke/negative completion | OpenClaw's own storage: **1** upstream Run, same ID — **0 → 1 → 1**; Integrations: **1** binding. Payload-free inbound WSS request metadata: **1 agent request**. The local backend status endpoint was queried again and returned **1 completion POST**. These are fresh final samples, not previous-run counters. |
+| Terminal history | Successful Run, ExternalExecution and binding snapshots (including result, IDs, revision/timestamps) hashed identically before and after revoke. |
+
+The actual backend request also passed all boolean role assertions: prepared base instructions and additional instructions were in the system part; user input stayed in the user part; neither leaked into the opposite role. The backend required zero tools for its successful fixed reply. No raw prompt is reproduced. This complete test ran **without a harness pause, container/backend restart, second positive Run, repeated Start or Resume** between the three phases. The NotStarted assertion is unchanged from the failed run; only the external evidence-reader SQL alias was corrected so jsonb is read accurately.
+
+After all final samples the owned project was stopped; volumes/networks were retained. No main stack, real credentials or provider API was touched. This proves the selected controlled Start/revoke path with a fixed-response backend, **not** a real LLM, stop support, exactly-once execution or recovery after OpenClaw Gateway restart. The previous failed project/Run is not resumed or rewritten.
+
+### Files changed only in this corrective pass
+
+1. `src/Services/Orchestrator/AiControlCenter.Orchestrator.Api/Grpc/RunProgressGrpcService.cs` — canonical evidence validation and presence propagation.
+2. `src/Services/Orchestrator/AiControlCenter.Orchestrator.Application/ExternalExecutionApplicationService.cs` — explicit evidence and guarded preflight-failure reporting.
+3. `src/Services/Orchestrator/AiControlCenter.Orchestrator.Domain/ExternalExecution.cs` — narrow no-send rejection transition that cannot undo stronger/terminal history.
+4. `tests/Integration/AiControlCenter.Services.IntegrationTests/ExternalExecutionPreflightReportingTests.cs` — 21 real PostgreSQL/HTTP2/Worker and boundary regressions.
+5. This acceptance report — new RED/GREEN and complete fresh Compose evidence; previous FAILED record retained.
+
+No migration, approval/WSS/retry/recovery implementation, n8n/Hermes adapter, UI or deployment file was changed by this fix. Final `git diff --check` passed. Scans of all **45 candidate files** found **0** high-signal secret matches, conflict markers, build-artifact paths or trailing-whitespace matches. The other **40 pre-existing files** still matched their starting SHA-256 values; only this report changed among the original 41 files. Final Git state: unchanged branch/HEAD, **0 staged / 38 modified / 7 untracked**. No staging, commit or push performed.
+
+## FOLLOW-UP — PostgreSQL PASS; controlled OpenClaw Compose assertion FAILED — 2026-12-06
+
+Baseline matched exactly: branch `feature/stage-5.1-runtime-adapters`, HEAD `4fac7118b11a93de39fe83985c2402541207ac46`, **0 staged / 35 modified / 6 untracked**. SHA-256 was captured for all 41 candidate files. After the executions and before this documentation update, **all 41 hashes still matched**. Implementation and assertions were not changed in this pass; only this report is updated. **Stage 5.1 partially completed.** The earlier Docker-unavailable report below remains historical, not the current engine result.
+
+### Fresh engine and PostgreSQL verification
+
+- `rtk docker version` reported **Client 29.7.2 / Server 29.7.2**, exit 0; `rtk docker info` reported **OSType=linux**, exit 0. No Docker/WSL reset or global cleanup was performed.
+- Fresh command: `rtk dotnet test tests/Integration/AiControlCenter.Services.IntegrationTests/AiControlCenter.Services.IntegrationTests.csproj --configuration Release --no-restore --disable-build-servers --filter 'FullyQualifiedName~OpenClawExecutionControlTests' --logger 'console;verbosity=minimal' --verbosity quiet`.
+- **36 passed / 0 failed / 0 skipped**, duration **2 m 12 s**. Testcontainers/PostgreSQL initialization succeeded. There were **0 container-start failures** in this suite and **0 assertion failures**. This is a new result, unlike the earlier failed 32-case initialization attempt or the historical 426 local tests. The 426 tests were not rerun here.
+
+### Real Compose deployment, not Kestrel/Testcontainers application hosts
+
+Primary evidence project: **`aicc-oc-start-e4731dfb1e`**. Six application images were built using the repository Dockerfiles from the **uncommitted candidate on baseline 4fac711**, with separate project-local tags. Running container image IDs were checked against the build outputs, including after the evidence-reader pause:
+
+| Application service | Built and running image ID |
+| --- | --- |
+| Identity | `sha256:2f128dd3e1714bc6541d95ca9f56278bb96b1cb46d229d0124f2fd2fcc94bb04` |
+| ControlPlane | `sha256:142cc1170a6d8019eed07bcc85ca6fe51020bd7618027175a4c951c89e947f8f` |
+| Orchestrator | `sha256:8fc79fe38ab2efd5b99618b6feb32824b66a7dbf8f44e81577539a63436123ce` |
+| Integrations | `sha256:a769005d1dcc9c6af5d08add68d4685dc6f7bd472910c31221e436f4524a0e55` |
+| Worker | `sha256:581a81a5fe9eb84865fb094167a05d2869e9cfa1ddf56273d72f27cd5a039b24` |
+| API Gateway | `sha256:0145aefbb100cd46a9fb5b133c0ed735fa332047c5ba2c5bbf8144d8883c8841` |
+
+All **10 runtime services** were healthy: these six applications, PostgreSQL, RabbitMQ, OpenClaw and the local backend. Four normal migration jobs and two initialization jobs exited **0**; the authenticated negative gRPC client job also exited **0**. The pairing helper was running with its inherited server healthcheck disabled because it is an idle client, not a Gateway server.
+
+Normal migrators applied the schemas on a **new synthetic test database**, confirmed by each schema's `__EFMigrationsHistory`. Latest entries: Identity `20260823114857_AddRefreshSessions`; ControlPlane **20261206151306_AddAgentSystemInstructionMode**; Orchestrator **20261206151312_AddRunSystemInstructionMode**; Integrations **20261202230806_AddOpenClawExecutionGrants**. This is fresh-schema deployment evidence, **not** a new upgrade test.
+
+OpenClaw was the official **2026.11.3**, revision `847611dcaa3bf0e2783335f961dd1fd0580e4d9f`, pinned image `ghcr.io/openclaw/openclaw@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b`. Official out-of-application pairing supplied protocol **v4**, `operator.read` and `operator.write` device credentials; the application imported them through its normal authenticated API and used native certificate-pinned WSS. No bootstrap/Admin credential was supplied to the execution transport. The prepared `main` agent used only the local fixed-response backend, tools denied and fallbacks empty. A project-local internal network and separate volumes/keys were used; the main .env, data and credentials were not loaded. The opt-in setting was enabled only in isolated test configurations, not in the main stack. No selection/Start interceptor, test-host gate override, alternate application transport or direct database grant/status mutation was used.
+
+### Actual execution evidence
+
+| Phase | Observed result |
+| --- | --- |
+| No grant | Agent creation through the normal Gateway returned **400 / RuntimeConnectionUnavailable**. Authenticated direct gRPC Start returned **FailedPrecondition / openclaw_approval_required**. OpenClaw storage showed **0** upstream Runs, including after the direct Start; Integrations bindings were empty. |
+| Admin approval | Normal owner Admin PUT returned **200**, followed by normal connection validation **200**, agent creation **201**, and Run creation **202**. The held backend barrier confirmed Run/Step were not prematurely successful; Accepted binding existed before release. |
+| Successful execution | Run **f65cc276-c27b-44a6-a62d-315ddfcb5c09**, ExternalExecution/local binding **d0d653ff-5444-2453-b419-dfdcfe1dfb26**, upstream ID **f65cc276c27b44a6a62d315ddfcb5c09:runtime:1**. Run, Step and ExternalExecution were **Succeeded**, binding Terminal. Persisted binding result, external result and Run result matched **OPENCLAW_LOCAL_BACKEND_OK**. OpenClaw storage showed exactly **1** upstream Run. |
+| Actual model request | Backend counter recorded **1 completion POST**, with **0 tools**. Boolean assertions confirmed prepared base rules and additional instructions in the system part, user input in the user part, and no role mixing. Raw prompts were not copied to this report. |
+| After revoke | Normal Admin revoke returned **200 / approved=false**. A new attempt through the already saved agent returned local Run-creation **202**, then Run **2013d17b-f9b3-4376-a3fc-ec5b194a71fc** and its Step became **Failed**. The negative ExternalExecution was **Failed / runtime_preflight_failed**, with **no upstream ID**. It was not an HTTP rejection of Run creation. |
+| Post-revoke independent reads | Integrations still contained **1 binding**, belonging to the successful execution. Read-only inspection of OpenClaw's own SQLite storage showed **1** upstream Run with the same ID: **0 → 1 → 1**. Payload-free inbound WebSocket RPC metadata across the project showed exactly **1 agent request**. |
+
+### Assertion failure — no overall Compose PASS
+
+The negative Run's persisted dispatch evidence was **DispatchStarted**, not the proven **NotStarted** sent by Worker. A read-only PostgreSQL query confirmed `status=Failed`, `dispatch_state=DispatchStarted`, `external_execution_id=NULL`, `safe_error_code=runtime_preflight_failed`. The E2E assertion `revoked_run_not_preflight_rejection` failed on that mismatch. **It was not weakened and production code was not fixed in this pass.** Functional gating/counter observations above are real, but this run is **FAILED**, not an unconditional Compose PASS.
+
+**P2 — dispatch diagnostics lose a proven preflight rejection:** Worker marks DispatchStarted before the RPC (`AiAgentRunConsumer.cs:387`) and reports Failed/NotStarted for FailedPrecondition (`:416`). `ExternalExecutionApplicationService.ReportAsync` (`:170-183`) handles DispatchStarted and TransportAccepted but does not apply NotStarted; Domain `ExternalExecution.ApplyStatus` changes terminal status without updating dispatch evidence. The result falsely suggests dispatch began despite the safe rejection. This is the existing shared Orchestrator lifecycle, not a changed implementation file in this follow-up. In this observation the Run was terminal Failed, not Ambiguous, and no repeated agent/new upstream Run occurred. Recommended separate correction: explicitly preserve a **proven pre-dispatch rejection** under the existing ownership/row-lock rules, without downgrading actual TransportAccepted/OutcomeUnknown evidence; add a Gateway/Worker regression asserting terminal Failed + accurate NotStarted evidence and zero extra binding/agent calls.
+
+The assertion stopped the continuation before its final direct backend-counter sample and full before/after terminal-history hash assertion. Consequently the recorded **1 completion POST** is the successful execution's measured value, not a freshly sampled post-revoke counter. The independent upstream/agent/binding counts above were read after the failure; no broader assertion coverage is inferred from them.
+
+### Harness interruptions and limits (not hidden as PASS)
+
+- `aicc-oc-start-03b5e0584c`: the idle pairing client inherited the official image's server healthcheck. Startup verification failed before any Run; the temporary harness healthcheck was corrected outside the repository.
+- `aicc-oc-start-8cb4920934`: pairing succeeded, but host-published HTTP on the internal-only network returned **ECONNREFUSED**, while the same Gateway health request from the client container returned **200**. Subsequent normal JWT/API and direct gRPC clients ran inside that isolated network; authorization was not replaced.
+- `aicc-oc-start-e6cda7929e`: earlier synthetic Run **9dbbcb73-30cd-4752-90f9-a811ff606200** reached the result-reading phase, but a temporary JSON/jsonb evidence-reader error prevented complete acceptance. It is **not counted as a PASS**, was stopped, and was never resumed or started again. Its counters are not substituted for the primary project's measurements.
+- `aicc-oc-start-af5dc03dde`: no application containers or Run started; Docker returned **all predefined address pools have been fully subnetted**. Existing networks were not deleted. The primary project instead used explicit private test-only subnet `10.251.223.0/24`, checked against all 32 existing Docker networks with **0 overlaps**. Global pools/WSL were not reset.
+- In the primary project the temporary SQL reader used an unquoted camel-case alias, which PostgreSQL lowercased. After the successful Run had already completed, this produced a harness error and stop. Read-only result verification and the revoke scenario were continued in **the same project, with the same volumes, images, binding and Run**, using the corrected reader only. No second positive Run, Start or HTTP Resume was sent for that execution. The local backend restarted empty; its initial continuation counter was **0**, while **1** completion had been recorded before the pause. This is transparently a split verification, not an uninterrupted single-process counter measurement. It is **not** evidence of nonterminal recovery after OpenClaw Gateway restart.
+
+All created test projects/containers were stopped after inspection; volumes and networks were retained. No primary stack, provider credentials or database was changed. No external model API, real LLM, stop operation or recovery-after-OpenClaw-Gateway-restart support is claimed. Temporary Compose/client/evidence files stayed outside the repository; no full JSON report, absolute profile paths, key, token, signature or raw CLI/model payload was added. Only this acceptance report changed during this follow-up. No staging, commit or push performed.
+
+## IMPLEMENTED / COMPOSE BLOCKED — controlled OpenClaw Start — 2026-12-06
+
+Baseline confirmed: `feature/stage-5.1-runtime-adapters`, HEAD `4fac7118b11a93de39fe83985c2402541207ac46`, clean working tree. **Stage 5.1 partially completed.** This entry supersedes the earlier approval-only statements for the explicitly enabled path, not their historical test results. Default-off remains Unsupported; no main-stack activation occurred.
+
+### Implementation and safety boundary
+
+- New server option `AgentRuntimes:OpenClawExecution:Enabled=false` (`AgentRuntimes__OpenClawExecution__Enabled`) is independent of administrative consent. Selection requires the flag, the owned connection's current grant/profile/confirmed credential version and a validated local admission status. Global `VerifiedContract` stays false. Enabled capabilities are Experimental; health is local administrative readiness, not upstream agent/model/tools attestation.
+- `ControlledOpenClawAgentRuntimeAdapter` routes only explicitly supported requests to the existing protocol-v4 WSS runtime. New Start rechecks consent under the connection-row `FOR NO KEY UPDATE` and credential-row `FOR SHARE`, then inserts the unique durable execution binding and commits **before any WSS**. Lock timeout remains 3 seconds and the independent DB deadline 5 seconds; no transport is held under the DB lock. Missing/stale/foreign consent or credentials deny Start without WSS or a new binding. Unknown storage/commit outcomes fail closed, not as permission to retry.
+- The admission commit is the revoke race boundary. A revoke committed first blocks queued/new not-yet-admitted work. An admission committed first may still send after revoke returns; revoke does not cancel that accepted admission, revoke the device token or change history. Recovery of Accepted/Terminal bindings uses the existing storage-only `ReadPersistedExecution` and correlated observation, without another agent. Observation still requires valid scoped credentials/TLS. Unknown outcomes retain the existing ambiguity protection; no fallback/Resume or new retry policy is added.
+- `systemInstructionMode` is explicit in agent definition, catalog, immutable Run snapshot, RabbitMQ job and internal gRPC request. Only `AdditionalSystemInstructions` maps the separately persisted instruction text to `agent.extraSystemPrompt`; user input remains `agent.message`. None/omitted mode accepts no instruction text. Existing SystemPrompt does not grant additive consent. Unknown/replacement modes, nonempty model routes/tools and multiple attempts are rejected before dispatch. Prepared `agentId` and session namespace come only from the approved profile. Raw instructions are not added to the binding or diagnostics.
+- New nullable migrations: ControlPlane `20261206151306_AddAgentSystemInstructionMode`, Orchestrator `20261206151312_AddRunSystemInstructionMode`. Neither backfills consent nor changes Integrations schema/grants. Database application/upgrade was **not** verified in this pass because Docker is unavailable; the migrations were scaffolded and their models checked only.
+
+### Fresh local results (not prior Compose/PoC evidence)
+
+| Check | New result |
+| --- | --- |
+| Integrations unit suite, including OpenClaw foundation/recovery/deadline and n8n/Hermes adapter regressions | **349/349 passed, skipped 0** |
+| ControlPlane unit suite, including 10 explicit mode/override cases | **41/41 passed, skipped 0** |
+| Orchestrator unit suite, including immutable instruction-consent snapshot | **30/30 passed, skipped 0** |
+| Architecture suite | **3/3 passed, skipped 0** |
+| `OpenClawRecoveryWssFixtureTests` (synthetic TLS/WSS double, not real OpenClaw) | **3/3 passed, skipped 0** |
+| Release solution build | **0 warnings / 0 errors** |
+| EF pending-model checks: ControlPlane, Orchestrator, Integrations | **No pending model changes**, using Infrastructure design-time factories and synthetic nonconnecting configuration |
+| Candidate hygiene (41 tracked/untracked files) | `git diff --check` passed; high-signal secret, conflict-marker, build-artifact-path and trailing-whitespace scans found **0** matches |
+
+`OpenClawControlledStartTests` adds **19** unit cases: flag+grant capabilities, default-off and unsupported overrides before admission, revoke-before-claim, explicit profile agent/instruction mapping, ambiguous persistence failure, storage uncertainty, lost caller reply after persisted Accepted, changed profile and deadline expiring during WSS preparation. These use deterministic in-memory doubles. The lost-reply test discards the caller result after persistence; it is **not** a new HTTP/2 fault or Worker/RabbitMQ E2E proof.
+
+The PostgreSQL approval suite now contains **36** cases, including default-off/missing grant, foreign/stale consent, unsupported overrides, a queued-work barrier released only after committed revoke, and accepted-run observation after revoke. An earlier invocation of the then-32-case suite produced **0 passed / 32 failed at Testcontainers initialization** (`DockerUnavailableException` / named-pipe connection failure), before assertions or migrations. The four subsequently added isolation/staleness cases compile but have not executed. These are **BLOCKED**, not GREEN/functional RED. PostgreSQL Worker recovery, real transport and n8n/Hermes integration regressions were not newly executed for the same reason.
+
+Initial unit execution had two incorrect new assertions about the old default-off Experimental capability; only the assertions were corrected, preserving default-off behavior. Initial WSS-fixture attempts failed at host setup because application Kestrel endpoints were inherited, followed by an empty-provider setup failure. The fixture now clears ambient configuration and adds an isolated in-memory source; its final three tests passed on one dynamically assigned loopback TLS endpoint. None of those setup failures is counted as a successful runtime/Compose proof.
+
+Commands: `rtk dotnet test` for the three named unit projects and architecture project, `--configuration Release --no-build --logger 'console;verbosity=minimal' --verbosity quiet`; integration filter `FullyQualifiedName~OpenClawRecoveryWssFixtureTests`. The blocked PostgreSQL run used `FullyQualifiedName~OpenClawExecutionControlTests`. Release: `rtk dotnet build AiControlCenter.sln --configuration Release --no-restore --disable-build-servers --verbosity quiet`. Model checks: `rtk dotnet ef migrations has-pending-model-changes` for each Infrastructure project/context, with that same Infrastructure startup project, `--configuration Release --no-build`. Scoped C# whitespace formatting was applied only to this candidate.
+
+### Real application-images Compose acceptance: BLOCKED
+
+Docker context is `desktop-linux`; the Linux engine named pipe `dockerDesktopLinuxEngine` is absent. Both the server-version check and an explicit Integrations Dockerfile image build failed before an image could be produced. Docker Desktop/daemon was **not** restarted, to avoid affecting the main stack. No isolated Compose project, new volumes, application containers, migrations or live Runs were created. Therefore there are **no new image IDs, Run/ExternalExecution/upstream IDs, real agent/completion counts or 0 → 1 → 1 evidence** for this controlled path. Earlier non-loopback/transport PoCs and the historical test-only selection/Start bridge do not satisfy this acceptance criterion.
+
+Required next verification, still open: isolated application images + pinned real OpenClaw 2026.11.3 + WSS paired device + local fixed-response backend, using normal API authorization and Admin approval only, with no bridge; prove no-grant direct Start refusal, one successful Gateway → Worker → Integrations Run with matching persisted upstream ID and one agent/completion, then revoke with a saved-agent attempt leaving the upstream count at one. Also execute the new PostgreSQL lock/revoke and recovery regressions when the engine is available. No external model calls were made. Stop, real LLM, recovery after OpenClaw Gateway restart and exactly-once execution are **not claimed**.
+
+### Candidate files by responsibility
+
+- Shared contracts: `AgentRunContracts.cs`, `agent_execution.proto`; Worker: `AiAgentRunConsumer.cs`.
+- ControlPlane: `AgentDefinitionRequests.cs`, `AgentCatalogGrpcService.cs`, Application `Abstractions.cs`, `AgentDefinitionApplicationService.cs`, `AgentDefinitionModels.cs`, `AgentDefinitionValidators.cs`, Domain `AgentDefinition.cs`, persistence `AgentDefinitionConfiguration.cs`/`AgentDefinitionRepository.cs`, the new migration/Designer and `ControlPlaneDbContextModelSnapshot.cs`.
+- Orchestrator: `AgentCatalogClient.cs`, `AgentRunTransport.cs`, Domain `AgentRun.cs`, `AgentRunConfiguration.cs`, the new migration/Designer and `OrchestratorDbContextModelSnapshot.cs`.
+- Integrations: `AgentRuntimeExecutionGrpcService.cs`, `appsettings.json`, `AgentRuntimeConnectionService.cs`, `AgentRuntimeModels.cs`, `DependencyInjection.cs`, new `ControlledOpenClawAgentRuntimeAdapter.cs`, `OpenClawInternalRuntime.cs`, `OpenClawStateStore.cs`, `OpenClawSystemInstructions.cs`, `PostgresOpenClawExecutionControl.cs`.
+- Tests: `OpenClawExecutionControlTests.cs`, `OpenClawGatewayWorkerRecoveryE2eTests.cs` (explicit fixture mode only, bridge retained solely in that historical default-off regression), `OpenClawRecoveryWssFixture.cs` (isolated configuration), new `OpenClawControlledStartTests.cs`, `AiAgentDefinitionTests.cs`, `AgentRunTests.cs`.
+- Documentation: this report, `docs/architecture/agent-runtime-adapters.md`, `src/Services/Integrations/README.md`. n8n/Hermes production implementations, Compose deployment, credentials and volumes are unchanged. No staging/commit/push performed.
+
 ## P2 CLOSED — OpenClaw requires explicit enabled, HTTP RED→GREEN — 2026-12-03
 
 Follow-up to the Admin grant review at HEAD `7425928bc172fc917f5c4b08c0e9471c33dd8faf`, starting with `0 staged / 6 modified / 7 untracked`. The existing candidate is preserved. Only `SetOpenClawExecutionPermissionRequest.Enabled` gains `[property: JsonRequired]`; its `JsonUnmappedMemberHandling.Disallow` is retained. No global JSON options, authorization, schema, grant/dispatch implementation or other runtime changes are made.

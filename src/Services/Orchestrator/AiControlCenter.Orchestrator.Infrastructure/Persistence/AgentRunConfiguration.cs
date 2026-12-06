@@ -60,6 +60,7 @@ internal sealed class AgentRunConfiguration : IEntityTypeConfiguration<AgentRun>
             .HasDefaultValue("NativeOpenAI");
         builder.Property(run => run.RuntimeConnectionId).HasColumnName("runtime_connection_id");
         builder.Property(run => run.SystemPrompt).HasColumnName("system_prompt").HasMaxLength(16000);
+        builder.Property(run => run.SystemInstructionMode).HasColumnName("system_instruction_mode").HasMaxLength(64);
         builder.Property(run => run.ModelRoutesJson).HasColumnName("model_routes_json").HasColumnType("jsonb");
         builder.Property(run => run.ToolPolicyJson).HasColumnName("tool_policy_json").HasColumnType("jsonb");
         builder.Property(run => run.MaxInputTokens).HasColumnName("max_input_tokens");

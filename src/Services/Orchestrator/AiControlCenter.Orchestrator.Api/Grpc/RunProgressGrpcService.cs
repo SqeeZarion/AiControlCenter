@@ -194,7 +194,8 @@ public sealed class RunProgressGrpcService(
         var ids = ParseIds(request.RunId, request.MessageId);
         if (!Guid.TryParse(request.ExecutionId, out var executionId) || executionId == Guid.Empty
             || !Enum.TryParse<ExternalExecutionStatus>(request.Status, false, out var status)
-            || !Enum.TryParse<ExternalDispatchState>(request.DispatchState, false, out var dispatch))
+            || !Enum.TryParse<ExternalDispatchState>(request.DispatchState, false, out var dispatch)
+            || !Enum.IsDefined(dispatch) || request.DispatchState != dispatch.ToString())
             throw new RpcException(new Status(StatusCode.InvalidArgument,
                 "Valid external execution status is required."));
         var nextPollAt = DateTimeOffset.TryParse(request.NextPollAt, out var parsedPoll)
@@ -202,7 +203,8 @@ public sealed class RunProgressGrpcService(
         return Map(await ExecuteAsync(() => externalExecutions.ReportAsync(new(
             executionId, ids.RunId, ids.MessageId, status, dispatch,
             EmptyToNull(request.ExternalExecutionId), EmptyToNull(request.Result),
-            EmptyToNull(request.SafeErrorCode), EmptyToNull(request.SafeError), nextPollAt),
+            EmptyToNull(request.SafeErrorCode), EmptyToNull(request.SafeError), nextPollAt,
+            HasExplicitDispatchEvidence: true),
             context.CancellationToken)));
     }
 

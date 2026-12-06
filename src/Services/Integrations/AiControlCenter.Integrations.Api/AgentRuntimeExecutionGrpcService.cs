@@ -77,7 +77,9 @@ public sealed class AgentRuntimeExecutionGrpcService(AgentRuntimeConnectionServi
                     Guid.TryParse(request.ExecutionId, out var executionId) ? executionId : null,
                     Guid.TryParse(request.CallbackCorrelationId, out var callbackId) ? callbackId : null,
                     string.IsNullOrEmpty(request.CallbackKeyReference) ? null : request.CallbackKeyReference,
-                    request.CallbackKeyVersion > 0 ? request.CallbackKeyVersion : null), context.CancellationToken);
+                    request.CallbackKeyVersion > 0 ? request.CallbackKeyVersion : null,
+                    string.IsNullOrEmpty(request.SystemInstructionMode) ? null : request.SystemInstructionMode,
+                    request.ModelRoutesJson, request.ToolPolicyJson), context.CancellationToken);
             return Map(result);
         }
         catch (Exception error) when (runtime == AgentRuntimeKind.N8n && !adapterEntered

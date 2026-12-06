@@ -118,11 +118,18 @@ internal static class AgentDefinitionValidationRules
             _ => default,
         };
         if (values.ExecutionType == AgentExecutionType.Test) return true;
-        if (string.IsNullOrWhiteSpace(values.SystemPrompt)
+        if ((values.RuntimeType != AgentRuntimeType.OpenClaw && string.IsNullOrWhiteSpace(values.SystemPrompt))
             || values.MaxInputTokens is <= 0 || values.MaxOutputTokens is <= 0
             || values.MaxEstimatedCostUsd is <= 0 || values.MaxAttempts is < 1 or > 10) return false;
         try
         {
+            if (values.RuntimeType == AgentRuntimeType.OpenClaw)
+            {
+                var mode = command switch { CreateAgentDefinitionCommand x => x.SystemInstructionMode, UpdateAgentDefinitionCommand x => x.SystemInstructionMode, _ => null };
+                var policy = command switch { CreateAgentDefinitionCommand x => x.ToolPolicyJson, UpdateAgentDefinitionCommand x => x.ToolPolicyJson, _ => null };
+                AgentDefinition.ValidateOpenClawConfiguration(mode, values.SystemPrompt, values.ModelRoutesJson, policy, values.MaxAttempts);
+                return values.RuntimeConnectionId is { } id && id != Guid.Empty;
+            }
             if (values.RuntimeType == AgentRuntimeType.NativeOpenAI)
             {
                 if (string.IsNullOrWhiteSpace(values.ModelRoutesJson) || values.ModelRoutesJson.Length > 65_536)
@@ -170,6 +177,7 @@ internal static class AgentDefinitionValidationRules
         catch (System.Text.Json.JsonException) { return false; }
         catch (InvalidOperationException) { return false; }
         catch (KeyNotFoundException) { return false; }
+        catch (ArgumentException) { return false; }
     }
 
     private static bool IsValidRoute(

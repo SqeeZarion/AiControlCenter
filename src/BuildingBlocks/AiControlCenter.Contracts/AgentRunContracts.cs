@@ -38,7 +38,8 @@ public sealed record ExecuteAiAgentRunV1(
     string CheckpointJson,
     string CorrelationId,
     string RuntimeType = "NativeOpenAI",
-    Guid? RuntimeConnectionId = null);
+    Guid? RuntimeConnectionId = null,
+    string? SystemInstructionMode = null);
 
 public enum TestRunOutcomeV1
 {

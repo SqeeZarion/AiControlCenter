@@ -7,7 +7,7 @@ namespace AiControlCenter.Integrations.Infrastructure.Runtimes.OpenClaw;
 internal enum OpenClawSystemInstructionMode { None, AdditionalSystemInstructions, ReplaceSystemPrompt }
 
 // Explicit internal consent to additive semantics. Never inferred from the delegated SystemPrompt field.
-internal sealed record OpenClawSystemInstructions(OpenClawSystemInstructionMode Mode, string? Text = null)
+internal sealed record OpenClawSystemInstructions(OpenClawSystemInstructionMode Mode, string? Text = null, string? ProfileAgentId = null)
 {
     internal static OpenClawSystemInstructions None { get; } = new(OpenClawSystemInstructionMode.None);
 
@@ -27,23 +27,28 @@ internal sealed record OpenClawSystemInstructions(OpenClawSystemInstructionMode 
         var parameters = new Dictionary<string, object>
         {
             ["message"] = request.Input,
-            ["sessionKey"] = "agent:main:aicc-" + request.ExecutionId!.Value.ToString("N"),
+            ["sessionKey"] = "agent:" + (ProfileAgentId ?? "main") + ":aicc-" + request.ExecutionId!.Value.ToString("N"),
             ["idempotencyKey"] = request.IdempotencyKey,
             ["deliver"] = false,
         };
+        if (ProfileAgentId is not null) parameters["agentId"] = ProfileAgentId;
         // Pinned 2026.11.3 AgentParamsSchema + system-prompt renderer: additive, not replacement.
         if (Mode == OpenClawSystemInstructionMode.AdditionalSystemInstructions) parameters["extraSystemPrompt"] = Text!;
         return parameters;
     }
 
-    internal string BindHash(string originalRequestHash) => Mode == OpenClawSystemInstructionMode.None
-        ? originalRequestHash // Preserve the exact hash contract of existing no-instruction bindings.
-        : Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+    internal string BindHash(string originalRequestHash)
+    {
+        if (Mode == OpenClawSystemInstructionMode.None && ProfileAgentId is null) return originalRequestHash;
+        var values = new Dictionary<string, object?>
         {
-            originalRequestHash,
-            instructionMode = Mode.ToString(),
-            additionalSystemInstructions = Text,
-        })));
+            ["originalRequestHash"] = originalRequestHash,
+            ["instructionMode"] = Mode.ToString(),
+            ["additionalSystemInstructions"] = Text,
+        };
+        if (ProfileAgentId is not null) values["profileAgentId"] = ProfileAgentId;
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(values)));
+    }
 
     public override string ToString() => "[OpenClaw system instructions: text suppressed]";
 }

@@ -131,11 +131,13 @@ public sealed class AgentRuntimeConnectionService(
                 "Runtime endpoint no longer satisfies the deployment allowlist policy.");
         }
         if (connection.RuntimeType != expectedRuntime
-            || expectedRuntime is not (AgentRuntimeKind.N8n or AgentRuntimeKind.Hermes)
+            || expectedRuntime is not (AgentRuntimeKind.N8n or AgentRuntimeKind.Hermes or AgentRuntimeKind.OpenClaw)
                 && connection.Status != AgentRuntimeConnectionStatus.Healthy)
             throw new InvalidOperationException("Runtime connection is not active for this owner and runtime.");
         var adapter = Adapter(expectedRuntime);
         var capabilities = await adapter.GetCapabilitiesAsync(connection, Unprotect(connection), cancellationToken);
+        if (expectedRuntime == AgentRuntimeKind.OpenClaw && !capabilities.ControlledExecutionEnabled)
+            throw new InvalidOperationException(capabilities.SafeReason);
         if (expectedRuntime == AgentRuntimeKind.Hermes && !capabilities.ControlledExecutionEnabled)
             throw new HermesExecutionControlException(capabilities.SafeReason);
         if (expectedRuntime == AgentRuntimeKind.N8n && !capabilities.ControlledExecutionEnabled)
@@ -163,7 +165,7 @@ public sealed class AgentRuntimeConnectionService(
     }
 
     private static bool ExecutionContractPermitted(AgentRuntimeConnection connection, AgentRuntimeCapabilities capabilities) =>
-        capabilities.VerifiedContract || connection.RuntimeType == AgentRuntimeKind.Hermes && capabilities.ControlledExecutionEnabled;
+        capabilities.VerifiedContract || connection.RuntimeType is AgentRuntimeKind.Hermes or AgentRuntimeKind.OpenClaw && capabilities.ControlledExecutionEnabled;
 
     private async Task ValidateHealthAsync(AgentRuntimeConnection connection, CancellationToken cancellationToken)
     {

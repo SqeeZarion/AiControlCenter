@@ -6,6 +6,24 @@ public sealed class AgentRunTests
 {
 
     [Fact]
+    public void ExplicitOpenClawInstructionConsentIsPartOfImmutableRunSnapshot()
+    {
+        var snapshot = Snapshot() with
+        {
+            ExecutionType = "Ai",
+            RuntimeType = "OpenClaw",
+            RuntimeConnectionId = Guid.NewGuid(),
+            SystemPrompt = "synthetic additive instructions",
+            SystemInstructionMode = "AdditionalSystemInstructions"
+        };
+        var run = AgentRun.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "correlation", snapshot,
+            "synthetic user input", TestRunOutcome.Succeed, Now);
+        Assert.Equal(snapshot.SystemInstructionMode, run.SystemInstructionMode);
+        Assert.Equal(snapshot.SystemPrompt, run.SystemPrompt);
+        Assert.Equal(snapshot.RuntimeConnectionId, run.RuntimeConnectionId);
+    }
+
+    [Fact]
     public void PausingRunPausesItsActiveStepAndResumeCanRestartIt()
     {
         var run = Create();

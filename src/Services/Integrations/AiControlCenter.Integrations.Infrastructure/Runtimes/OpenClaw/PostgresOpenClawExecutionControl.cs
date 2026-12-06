@@ -5,14 +5,49 @@ using AiControlCenter.Integrations.Domain;
 using AiControlCenter.Integrations.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace AiControlCenter.Integrations.Infrastructure.Runtimes.OpenClaw;
 
-// Deliberately not referenced by the adapter, selection, Start or recovery paths.
-// Consent records the current local profile/verified credential binding; it does not enable execution.
+// Administrative consent remains independent of the default-off execution feature.
+// New dispatch atomically checks this consent and commits its durable binding under the same locks.
 internal sealed class PostgresOpenClawExecutionControl(IServiceScopeFactory scopes, AgentRuntimeEndpointPolicy endpoints,
-    IProviderCredentialProtector protector, TimeProvider clock) : OpenClawDatabase(scopes), IOpenClawExecutionControl
+    IProviderCredentialProtector protector, TimeProvider clock, IOptions<OpenClawExecutionOptions>? options = null)
+    : OpenClawDatabase(scopes), IOpenClawExecutionControl, IOpenClawControlledAdmission
 {
+    public async Task<bool> ClaimAsync(OpenClawExecutionBinding binding, CancellationToken token)
+    {
+        if (options?.Value.Enabled != true) throw new OpenClawTransportException("openclaw_execution_disabled");
+        try
+        {
+            return await Database(async (db, ct) =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout = '3s'", ct);
+            var current = await Lock(db, binding.OwnerUserId, binding.RuntimeConnectionId, ct);
+            var grant = await Grant(db, binding.OwnerUserId, binding.RuntimeConnectionId, ct);
+            if (grant is null || grant.RevokedAt is not null)
+                throw new OpenClawTransportException("openclaw_approval_required");
+            var permission = await Check(db, current, grant, ct);
+            if (!permission.Approved || current.ConfigurationRevision != grant.ProfileRevision
+                || binding.CredentialVersion != grant.CredentialVersion || binding.EndpointHash != grant.ConfigurationHash)
+                throw new OpenClawTransportException("openclaw_approval_stale");
+            var count = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO integrations.openclaw_execution_bindings
+                ("OwnerUserId", "RuntimeConnectionId", "ExecutionId", "IdempotencyKey", "RequestHash", "EndpointHash",
+                 "CredentialVersion", "ClaimToken", "Status", "CreatedAt")
+                VALUES ({binding.OwnerUserId}, {binding.RuntimeConnectionId}, {binding.ExecutionId}, {binding.IdempotencyKey},
+                  {binding.RequestHash}, {binding.EndpointHash}, {binding.CredentialVersion}, {binding.ClaimToken}, 'OutcomeUnknown', {binding.CreatedAt})
+                ON CONFLICT DO NOTHING
+                """, ct);
+            // This commit is admission. Revoke committed later cannot undo an already admitted request.
+            await transaction.CommitAsync(ct);
+            return count == 1;
+        }, token);
+        }
+        catch (OpenClawConnectionException error) { throw new OpenClawTransportException(error.Code); }
+        catch (KeyNotFoundException) { throw new OpenClawTransportException("openclaw_connection_not_found"); }
+    }
     public async Task<OpenClawExecutionAccess> GetAsync(Guid owner, Guid connection, CancellationToken token)
     {
         try

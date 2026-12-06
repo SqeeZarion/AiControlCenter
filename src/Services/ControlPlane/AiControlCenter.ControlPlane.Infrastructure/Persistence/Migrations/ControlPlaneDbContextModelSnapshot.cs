@@ -103,6 +103,11 @@ namespace AiControlCenter.ControlPlane.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(16)")
                         .HasColumnName("status");
 
+                    b.Property<string>("SystemInstructionMode")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("system_instruction_mode");
+
                     b.Property<string>("SystemPrompt")
                         .HasMaxLength(16000)
                         .HasColumnType("character varying(16000)")

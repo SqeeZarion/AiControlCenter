@@ -28,7 +28,7 @@ using Testcontainers.PostgreSql;
 
 namespace AiControlCenter.Services.IntegrationTests;
 
-// Real isolated PostgreSQL and JWT/API/gRPC. Handshake-only double; no runtime/model execution.
+// Real isolated PostgreSQL and JWT/API/gRPC. Synthetic handshake/execution double; no model calls.
 public sealed class OpenClawExecutionControlTests : IAsyncLifetime
 {
     private const string PreviousMigration = "20261201224706_AddOpenClawCredentialProfileRevision";
@@ -446,7 +446,141 @@ public sealed class OpenClawExecutionControlTests : IAsyncLifetime
         Assert.False(db.Database.HasPendingModelChanges());
     }
 
-    private ServiceProvider Services(string? connectionString = null)
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task ControlledStartDefaultOffOrMissingGrantNeverConnectsOrCreatesBinding(bool enabled, bool approve)
+    {
+        await using var provider = Services(executionEnabled: enabled);
+        var c = await Configured(provider);
+        if (approve) await Control(provider).SetAsync(c.OwnerUserId, c.Id, true, default);
+        var before = transport.Connections;
+        await using var scope = provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IntegrationsDbContext>();
+        var current = await db.AgentRuntimeConnections.AsNoTracking().SingleAsync();
+        var adapter = scope.ServiceProvider.GetServices<IAgentRuntimeAdapter>().Single(x => x.RuntimeType == AgentRuntimeKind.OpenClaw);
+        Assert.False((await adapter.GetCapabilitiesAsync(current, null, default)).SupportsStart);
+        var result = await adapter.StartAsync(current, null, StartRequest(c), default);
+        Assert.Equal(AgentRuntimeDispatchEvidence.NotStarted, result.DispatchEvidence);
+        Assert.Equal(before, transport.Connections);
+        Assert.Equal(0, transport.Starts);
+        Assert.Empty(await db.Set<OpenClawExecutionBinding>().ToArrayAsync());
+    }
+
+    [Theory]
+    [InlineData("implicit")]
+    [InlineData("replace")]
+    [InlineData("model")]
+    [InlineData("tools")]
+    public async Task ControlledStartRejectsUnsupportedInstructionsAndOverridesBeforeAdmission(string scenario)
+    {
+        await using var provider = Services(executionEnabled: true);
+        var c = await Configured(provider);
+        await Control(provider).SetAsync(c.OwnerUserId, c.Id, true, default);
+        var request = StartRequest(c) with
+        {
+            SystemPrompt = scenario is "implicit" or "replace" ? "synthetic instructions" : null,
+            SystemInstructionMode = scenario == "replace" ? "ReplaceSystemPrompt" : null,
+            ModelRoutesJson = scenario == "model" ? "[{\"modelId\":\"arbitrary\"}]" : "[]",
+            ToolPolicyJson = scenario == "tools" ? "[\"text.length\"]" : "[]",
+        };
+        var before = transport.Connections;
+        await using var scope = provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IntegrationsDbContext>();
+        var current = await db.AgentRuntimeConnections.AsNoTracking().SingleAsync();
+        var adapter = scope.ServiceProvider.GetServices<IAgentRuntimeAdapter>().Single(x => x.RuntimeType == AgentRuntimeKind.OpenClaw);
+        Assert.Equal(AgentRuntimeDispatchEvidence.NotStarted, (await adapter.StartAsync(current, null, request, default)).DispatchEvidence);
+        Assert.Equal(before, transport.Connections);
+        Assert.Empty(await db.Set<OpenClawExecutionBinding>().ToArrayAsync());
+    }
+
+    [Theory]
+    [InlineData("owner")]
+    [InlineData("connection")]
+    [InlineData("profile")]
+    [InlineData("credentials")]
+    public async Task ControlledStartCannotUseForeignOrStaleGrant(string scenario)
+    {
+        await using var provider = Services(executionEnabled: true);
+        var c = await Configured(provider);
+        await Control(provider).SetAsync(c.OwnerUserId, c.Id, true, default);
+        var profile = await Management(provider).GetAsync(c.OwnerUserId, c.Id, default);
+        if (scenario == "profile")
+            await Management(provider).SetProfileAsync(c.OwnerUserId, c.Id,
+                new(c.Endpoint, Profile() with { AgentId = "changed-after-grant" }, profile.Version), default);
+        if (scenario == "credentials")
+            await Management(provider).ImportAsync(c.OwnerUserId, c.Id, Material(profile.ProfileRevision), default);
+        var request = StartRequest(c) with { OwnerUserId = scenario == "owner" ? Guid.NewGuid() : c.OwnerUserId };
+        var connectionId = scenario == "connection" ? Guid.NewGuid() : c.Id;
+        var before = transport.Connections;
+        await using var scope = provider.CreateAsyncScope();
+        var result = await scope.ServiceProvider.GetRequiredService<OpenClawInternalRuntime>()
+            .StartControlledAsync(connectionId, request, new(OpenClawSystemInstructionMode.None, ProfileAgentId: "main"), default);
+        Assert.Equal(AgentRuntimeDispatchEvidence.NotStarted, result.DispatchEvidence);
+        Assert.Equal(before, transport.Connections);
+        Assert.Equal(0, transport.Starts);
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<IntegrationsDbContext>().Set<OpenClawExecutionBinding>().ToArrayAsync());
+    }
+
+    [Fact]
+    public async Task ControlledAcceptedRunCanBeObservedAfterGrantRevokeWithoutSecondAgent()
+    {
+        await using var provider = Services(executionEnabled: true);
+        var c = await Configured(provider);
+        await Control(provider).SetAsync(c.OwnerUserId, c.Id, true, default);
+        transport.AllowExecution = true;
+        await using var scope = provider.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<AgentRuntimeConnectionService>();
+        await service.ValidateAsync(c.OwnerUserId, c.Id, default);
+        var selected = await service.ResolveAsync(c.OwnerUserId, c.Id, AgentRuntimeKind.OpenClaw, default);
+        var capabilities = await selected.Adapter.GetCapabilitiesAsync(selected.Connection, null, default);
+        Assert.True(capabilities.ControlledExecutionEnabled);
+        Assert.False(capabilities.VerifiedContract);
+        var request = StartRequest(c) with { SystemInstructionMode = "AdditionalSystemInstructions", SystemPrompt = "synthetic additive instruction" };
+        var accepted = await selected.Adapter.StartAsync(selected.Connection, null, request, default);
+        Assert.Equal(AgentRuntimeExecutionState.Submitted, accepted.State);
+        Assert.Equal("main", transport.ProfileAgentId);
+        await Control(provider).SetAsync(c.OwnerUserId, c.Id, false, default);
+        var recovery = scope.ServiceProvider.GetRequiredService<IOpenClawExecutionRecovery>();
+        var identity = new OpenClawRecoveryIdentity(c.OwnerUserId, c.Id, request.ExecutionId!.Value, AgentRuntimeKind.OpenClaw);
+        Assert.Equal(accepted.ExternalExecutionId, (await recovery.ReadAsync(identity, default)).ExternalExecutionId);
+        var terminal = await recovery.ObserveAsync(identity, accepted.ExternalExecutionId!, default);
+        Assert.Equal(AgentRuntimeExecutionState.Succeeded, terminal.State);
+        Assert.Equal("synthetic controlled result", terminal.Output);
+        Assert.Equal(1, transport.Starts);
+        var denied = await selected.Adapter.StartAsync(selected.Connection, null, StartRequest(c), default);
+        Assert.Equal(AgentRuntimeDispatchEvidence.NotStarted, denied.DispatchEvidence);
+        Assert.Equal(1, transport.Starts);
+    }
+
+    [Fact]
+    public async Task QueuedStartAfterCommittedRevokeCannotBeAdmitted()
+    {
+        await using var provider = Services(executionEnabled: true);
+        var c = await Configured(provider);
+        await Control(provider).SetAsync(c.OwnerUserId, c.Id, true, default);
+        await using var scope = provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IntegrationsDbContext>();
+        var current = await db.AgentRuntimeConnections.AsNoTracking().SingleAsync();
+        var adapter = scope.ServiceProvider.GetServices<IAgentRuntimeAdapter>().Single(x => x.RuntimeType == AgentRuntimeKind.OpenClaw);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = Task.Run(async () => { held.SetResult(); await release.Task; return await adapter.StartAsync(current, null, StartRequest(c), default); });
+        await held.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await Control(provider).SetAsync(c.OwnerUserId, c.Id, false, default);
+        var before = transport.Connections;
+        release.SetResult();
+        Assert.Equal(AgentRuntimeDispatchEvidence.NotStarted, (await pending).DispatchEvidence);
+        Assert.Equal(before, transport.Connections);
+        Assert.Empty(await db.Set<OpenClawExecutionBinding>().ToArrayAsync());
+    }
+
+    private static AgentRuntimeStartRequest StartRequest(AgentRuntimeConnection c) => new(c.OwnerUserId, Guid.NewGuid(), 1,
+        "controlled-operation", "controlled-correlation", Guid.NewGuid().ToString("N"), "synthetic input", null,
+        DateTimeOffset.UtcNow.AddMinutes(1), null, null, Guid.NewGuid(), ModelRoutesJson: "[]", ToolPolicyJson: "[]");
+
+    private ServiceProvider Services(string? connectionString = null, bool executionEnabled = false)
     {
         var services = new ServiceCollection(); services.AddLogging();
         services.AddIntegrationsInfrastructure(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -454,6 +588,7 @@ public sealed class OpenClawExecutionControlTests : IAsyncLifetime
             ["ConnectionStrings:IntegrationsDatabase"] = connectionString ?? postgres.GetConnectionString(),
             ["DataProtection:KeysPath"] = directory,
             ["AgentRuntimes:AllowedHosts:0"] = "gateway",
+            ["AgentRuntimes:OpenClawExecution:Enabled"] = executionEnabled.ToString(),
         }).Build());
         services.Replace(ServiceDescriptor.Singleton<IOpenClawSessionFactory>(transport));
         return services.BuildServiceProvider(validateScopes: true);
@@ -525,6 +660,8 @@ public sealed class OpenClawExecutionControlTests : IAsyncLifetime
     {
         internal int Connections, Starts, Waits;
         internal bool Reject;
+        internal bool AllowExecution;
+        internal string? ProfileAgentId;
         internal OpenClawPairedMaterial? LastMaterial;
         public Task<IOpenClawSession> ConnectAsync(AgentRuntimeConnection connection, OpenClawPairedMaterial material, CancellationToken ct)
         {
@@ -536,9 +673,18 @@ public sealed class OpenClawExecutionControlTests : IAsyncLifetime
         private sealed class Session(Handshakes owner) : IOpenClawSession
         {
             public Task<OpenClawAccepted> StartAsync(AgentRuntimeStartRequest request, CancellationToken ct, OpenClawSystemInstructions? instructions = null)
-            { owner.Starts++; throw new InvalidOperationException("Approval must never start an execution."); }
+            {
+                owner.Starts++;
+                if (!owner.AllowExecution) throw new InvalidOperationException("Approval must never start an execution.");
+                owner.ProfileAgentId = instructions?.ProfileAgentId;
+                return Task.FromResult(new OpenClawAccepted("synthetic-controlled-upstream"));
+            }
             public Task<OpenClawObservation> WaitAsync(string runId, string? turnId, CancellationToken ct)
-            { owner.Waits++; throw new InvalidOperationException("Approval must never poll an execution."); }
+            {
+                owner.Waits++;
+                if (!owner.AllowExecution) throw new InvalidOperationException("Approval must never poll an execution.");
+                return Task.FromResult(new OpenClawObservation(new(AgentRuntimeExecutionState.Succeeded, "synthetic controlled result", null, null, null), "synthetic-turn"));
+            }
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }

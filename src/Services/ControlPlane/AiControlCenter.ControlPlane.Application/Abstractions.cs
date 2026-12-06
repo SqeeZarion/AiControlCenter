@@ -56,7 +56,8 @@ public sealed record RunnableAgentSnapshot(
     decimal? MaxEstimatedCostUsd,
     int MaxAttempts,
     AgentRuntimeType RuntimeType = AgentRuntimeType.NativeOpenAI,
-    Guid? RuntimeConnectionId = null);
+    Guid? RuntimeConnectionId = null,
+    string? SystemInstructionMode = null);
 
 public enum RunnableAgentLookupStatus
 {

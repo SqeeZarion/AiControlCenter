@@ -5,9 +5,10 @@ using AiControlCenter.Integrations.Domain;
 
 namespace AiControlCenter.Integrations.Infrastructure.Runtimes.OpenClaw;
 
-// Internal foundation only. No production adapter/route registration, approval or public onboarding endpoint.
-internal sealed class OpenClawInternalRuntime(OpenClawCredentialStore credentials, IOpenClawExecutionStore store,
-    IOpenClawSessionFactory sessions, AgentRuntimeEndpointPolicy policy, TimeProvider? timeProvider = null)
+// Durable transport shared by internal recovery and the explicitly gated production adapter.
+internal sealed class OpenClawInternalRuntime(IOpenClawRuntimeCredentials credentials, IOpenClawExecutionStore store,
+    IOpenClawSessionFactory sessions, AgentRuntimeEndpointPolicy policy, TimeProvider? timeProvider = null,
+    IOpenClawControlledAdmission? admission = null)
 {
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
@@ -15,7 +16,13 @@ internal sealed class OpenClawInternalRuntime(OpenClawCredentialStore credential
         StartAsync(connectionId, request, OpenClawSystemInstructions.None, ct);
 
     public async Task<AgentRuntimeStartResult> StartAsync(Guid connectionId, AgentRuntimeStartRequest request,
-        OpenClawSystemInstructions instructions, CancellationToken ct)
+        OpenClawSystemInstructions instructions, CancellationToken ct) => await StartCoreAsync(connectionId, request, instructions, false, ct);
+
+    public Task<AgentRuntimeStartResult> StartControlledAsync(Guid connectionId, AgentRuntimeStartRequest request,
+        OpenClawSystemInstructions instructions, CancellationToken ct) => StartCoreAsync(connectionId, request, instructions, true, ct);
+
+    private async Task<AgentRuntimeStartResult> StartCoreAsync(Guid connectionId, AgentRuntimeStartRequest request,
+        OpenClawSystemInstructions instructions, bool controlled, CancellationToken ct)
     {
         var claimed = false;
         var bindingLookupUncertain = false;
@@ -49,11 +56,15 @@ internal sealed class OpenClawInternalRuntime(OpenClawCredentialStore credential
             ct = linked.Token;
             var loaded = await credentials.LoadAsync(request.OwnerUserId, connectionId, null, null, ct);
             using (var profile = JsonDocument.Parse(loaded.Connection.ConfigurationJson))
-                if (profile.RootElement.TryGetProperty("contractVersion", out _))
+            {
+                if (!controlled && profile.RootElement.TryGetProperty("contractVersion", out _))
                     throw new OpenClawTransportException("openclaw_profile_dispatch_not_enabled");
+                if (controlled && OpenClawProfileConfiguration.Parse(loaded.Connection.ConfigurationJson).AgentId != instructions.ProfileAgentId)
+                    throw new OpenClawTransportException("openclaw_approval_stale");
+            }
             var endpoint = OpenClawEndpoint.Validate(loaded.Connection, policy);
             RequireActiveDeadline(request);
-            await using var session = await sessions.ConnectAsync(loaded.Connection, loaded.Material, ct);
+            await using var session = controlled ? null : await sessions.ConnectAsync(loaded.Connection, loaded.Material, ct);
             RequireActiveDeadline(request);
             var binding = new OpenClawExecutionBinding
             {
@@ -70,8 +81,14 @@ internal sealed class OpenClawInternalRuntime(OpenClawCredentialStore credential
             // A lost claim response may hide a concurrent winner; it is not proof of absence either.
             bindingLookupUncertain = true;
             bool won;
-            try { won = await store.ClaimAsync(binding, ct); }
-            catch (OpenClawTransportException e) when (e.Code is "openclaw_credentials_unavailable" or "openclaw_connection_not_found")
+            try
+            {
+                won = controlled
+                    ? await (admission ?? throw new OpenClawTransportException("openclaw_execution_disabled")).ClaimAsync(binding, ct)
+                    : await store.ClaimAsync(binding, ct);
+            }
+            catch (OpenClawTransportException e) when (e.Code is "openclaw_credentials_unavailable" or "openclaw_connection_not_found"
+                or "openclaw_execution_disabled" || e.Code.StartsWith("openclaw_approval", StringComparison.Ordinal))
             {
                 // These explicit admission rejections occur before the store's INSERT, not on a storage failure.
                 bindingLookupUncertain = false;
@@ -86,7 +103,10 @@ internal sealed class OpenClawInternalRuntime(OpenClawCredentialStore credential
             claimed = true;
             RequireActiveDeadline(request);
             ct.ThrowIfCancellationRequested();
-            var accepted = await session.StartAsync(request, ct, instructions);
+            await using var controlledSession = controlled ? await sessions.ConnectAsync(loaded.Connection, loaded.Material, ct) : null;
+            RequireActiveDeadline(request);
+            ct.ThrowIfCancellationRequested();
+            var accepted = await (controlledSession ?? session!).StartAsync(request, ct, instructions);
             // Persist independently of caller cancellation: return acceptance only after this commit.
             await store.AcceptAsync(binding, accepted.RunId, CancellationToken.None);
             return new(AgentRuntimeExecutionState.Submitted, AgentRuntimeDispatchEvidence.TransportAccepted, accepted.RunId,

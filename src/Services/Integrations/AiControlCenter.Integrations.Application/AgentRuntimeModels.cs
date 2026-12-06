@@ -41,7 +41,10 @@ public sealed record AgentRuntimeStartRequest(
     Guid? ExecutionId = null,
     Guid? CallbackCorrelationId = null,
     string? CallbackKeyReference = null,
-    int? CallbackKeyVersion = null);
+    int? CallbackKeyVersion = null,
+    string? SystemInstructionMode = null,
+    string? ModelRoutesJson = null,
+    string? ToolPolicyJson = null);
 
 public sealed record AgentRuntimeStartResult(
     AgentRuntimeExecutionState State,

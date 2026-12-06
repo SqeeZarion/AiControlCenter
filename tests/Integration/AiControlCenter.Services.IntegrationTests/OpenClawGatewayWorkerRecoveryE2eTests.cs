@@ -181,6 +181,7 @@ public sealed class OpenClawGatewayWorkerRecoveryE2eTests(ITestOutputHelper outp
             status = "Active",
             executionType = "Ai",
             systemPrompt = FixtureSystemPrompt,
+            systemInstructionMode = "AdditionalSystemInstructions",
             modelRoutesJson = "[]",
             toolPolicyJson = "[]",
             maxInputTokens = 100,

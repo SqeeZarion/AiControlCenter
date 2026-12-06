@@ -8,7 +8,8 @@ public sealed record RegisterExternalExecutionCommand(Guid ExecutionId, Guid Run
     string? CallbackContract = null);
 public sealed record ReportExternalExecutionCommand(Guid ExecutionId, Guid RunId, Guid MessageId,
     ExternalExecutionStatus Status, ExternalDispatchState DispatchState, string? ExternalExecutionId,
-    string? Result, string? SafeErrorCode, string? SafeError, DateTimeOffset? NextPollAt);
+    string? Result, string? SafeErrorCode, string? SafeError, DateTimeOffset? NextPollAt,
+    bool HasExplicitDispatchEvidence = false);
 public sealed record ExternalExecutionDto(Guid Id, Guid RunId, Guid RunStepId, int StepSequence, string RuntimeType,
     Guid? RuntimeConnectionId, string OperationId, string CorrelationId, string IdempotencyKey,
     string? ExternalExecutionId, ExternalExecutionStatus Status, ExternalDispatchState DispatchState,
@@ -167,6 +168,16 @@ public sealed class ExternalExecutionApplicationService(IAgentRunRepository runs
         if (execution.IsTerminal || run.Status != AgentRunStatus.Running)
             return new(true, true, run.Revision, run.Status);
         var now = timeProvider.GetUtcNow();
+        if (command.HasExplicitDispatchEvidence && command.Status == ExternalExecutionStatus.Failed
+            && command.DispatchState == ExternalDispatchState.NotStarted)
+        {
+            // A default enum value/error string is not proof. Never undo accepted/unknown history.
+            if (!string.IsNullOrWhiteSpace(command.ExternalExecutionId)
+                || !execution.TryRejectBeforeDispatch(command.SafeErrorCode, command.SafeError, now))
+                return new(true, true, run.Revision, run.Status);
+            await unitOfWork.SaveChangesAsync(token);
+            return new(true, false, run.Revision, run.Status);
+        }
         if (command.DispatchState == ExternalDispatchState.DispatchStarted)
             execution.MarkDispatchStarted(now);
         if (command.DispatchState == ExternalDispatchState.TransportAccepted

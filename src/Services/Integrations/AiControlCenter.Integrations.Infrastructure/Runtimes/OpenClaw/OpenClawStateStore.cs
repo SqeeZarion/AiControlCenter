@@ -30,8 +30,14 @@ internal abstract class OpenClawDatabase(IServiceScopeFactory scopes)
             && x.RuntimeType == AgentRuntimeKind.OpenClaw && x.Status != AgentRuntimeConnectionStatus.Revoked, ct);
 }
 
+internal interface IOpenClawRuntimeCredentials
+{
+    Task<(AgentRuntimeConnection Connection, int Version, OpenClawPairedMaterial Material)> LoadAsync(
+        Guid owner, Guid connection, int? version, string? expectedEndpointHash, CancellationToken token);
+}
+
 internal sealed class OpenClawCredentialStore(IServiceScopeFactory scopes, IProviderCredentialProtector protector,
-    AgentRuntimeEndpointPolicy policy) : OpenClawDatabase(scopes)
+    AgentRuntimeEndpointPolicy policy) : OpenClawDatabase(scopes), IOpenClawRuntimeCredentials
 {
     internal static void ValidateMaterial(OpenClawPairedMaterial material)
     {
@@ -58,10 +64,16 @@ internal sealed class OpenClawCredentialStore(IServiceScopeFactory scopes, IProv
             var latest = await db.Set<OpenClawDeviceCredential>().Where(x => x.OwnerUserId == owner && x.RuntimeConnectionId == connectionId)
                 .MaxAsync(x => (int?)x.CredentialVersion, token) ?? 0;
             if (version <= latest) throw new OpenClawTransportException("openclaw_credential_version_conflict");
-            db.Add(new OpenClawDeviceCredential { OwnerUserId = owner, RuntimeConnectionId = connectionId, CredentialVersion = version,
-                EndpointHash = endpoint.Hash, CreatedAt = DateTimeOffset.UtcNow,
+            db.Add(new OpenClawDeviceCredential
+            {
+                OwnerUserId = owner,
+                RuntimeConnectionId = connectionId,
+                CredentialVersion = version,
+                EndpointHash = endpoint.Hash,
+                CreatedAt = DateTimeOffset.UtcNow,
                 ProtectedMaterial = protector.ProtectRuntimeSecret(JsonSerializer.Serialize(material),
-                    new(AgentRuntimeKind.OpenClaw, owner, connectionId, version)) });
+                    new(AgentRuntimeKind.OpenClaw, owner, connectionId, version))
+            });
             await db.SaveChangesAsync(token);
             return version;
         }, ct);

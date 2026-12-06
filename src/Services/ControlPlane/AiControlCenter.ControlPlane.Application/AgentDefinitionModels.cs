@@ -32,7 +32,8 @@ public sealed record CreateAgentDefinitionCommand(
     decimal? MaxEstimatedCostUsd = null,
     int MaxAttempts = 1,
     AgentRuntimeType RuntimeType = AgentRuntimeType.NativeOpenAI,
-    Guid? RuntimeConnectionId = null);
+    Guid? RuntimeConnectionId = null,
+    string? SystemInstructionMode = null);
 
 //Команда змінює всі основні параметри агента:
 public sealed record UpdateAgentDefinitionCommand(
@@ -51,7 +52,8 @@ public sealed record UpdateAgentDefinitionCommand(
     decimal? MaxEstimatedCostUsd = null,
     int MaxAttempts = 1,
     AgentRuntimeType RuntimeType = AgentRuntimeType.NativeOpenAI,
-    Guid? RuntimeConnectionId = null);
+    Guid? RuntimeConnectionId = null,
+    string? SystemInstructionMode = null);
 
 //Активує або деактивує агента.
 public sealed record ChangeAgentDefinitionStatusCommand(AgentDefinitionStatus Status, uint Version);
@@ -81,7 +83,8 @@ public sealed record AgentDefinitionDto(
     decimal? MaxEstimatedCostUsd,
     int MaxAttempts,
     AgentRuntimeType RuntimeType = AgentRuntimeType.NativeOpenAI,
-    Guid? RuntimeConnectionId = null)
+    Guid? RuntimeConnectionId = null,
+    string? SystemInstructionMode = null)
 {
     public bool IsArchived => ArchivedAt is not null;
 }

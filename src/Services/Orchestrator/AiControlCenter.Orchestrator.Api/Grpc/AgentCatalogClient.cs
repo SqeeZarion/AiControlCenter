@@ -36,7 +36,7 @@ public sealed class AgentCatalogClient(
                 reply.MaxAttempts,
                 string.IsNullOrWhiteSpace(reply.RuntimeType) ? "NativeOpenAI" : reply.RuntimeType,
                 Guid.TryParse(reply.RuntimeConnectionId, out var runtimeConnectionId)
-                    ? runtimeConnectionId : null);
+                    ? runtimeConnectionId : null, string.IsNullOrEmpty(reply.SystemInstructionMode) ? null : reply.SystemInstructionMode);
         }
         catch (RpcException exception) when (exception.StatusCode == StatusCode.FailedPrecondition)
         {

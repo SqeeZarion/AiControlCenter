@@ -50,6 +50,7 @@ internal sealed class AgentDefinitionConfiguration : IEntityTypeConfiguration<Ag
             .HasConversion<string>().HasMaxLength(32).HasDefaultValue(AgentRuntimeType.NativeOpenAI);
         builder.Property(agent => agent.RuntimeConnectionId).HasColumnName("runtime_connection_id");
         builder.Property(agent => agent.SystemPrompt).HasColumnName("system_prompt").HasMaxLength(AgentDefinition.SystemPromptMaxLength);
+        builder.Property(agent => agent.SystemInstructionMode).HasColumnName("system_instruction_mode").HasMaxLength(64);
         builder.Property(agent => agent.ModelRoutesJson).HasColumnName("model_routes_json").HasColumnType("jsonb");
         builder.Property(agent => agent.ToolPolicyJson).HasColumnName("tool_policy_json").HasColumnType("jsonb");
         builder.Property(agent => agent.MaxInputTokens).HasColumnName("max_input_tokens");

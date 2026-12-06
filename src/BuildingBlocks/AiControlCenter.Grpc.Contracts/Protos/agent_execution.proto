@@ -34,6 +34,7 @@ message RunnableAgentReply {
   int32 max_attempts = 17;
   string runtime_type = 18;
   string runtime_connection_id = 19;
+  string system_instruction_mode = 20;
 }
 
 //Цей gRPC-сервіс працює в Orchestrator.
@@ -173,6 +174,9 @@ message StartAgentRuntimeRequest {
   string execution_id = 13;
   string callback_key_reference = 14;
   int32 callback_key_version = 15;
+  string system_instruction_mode = 16;
+  string model_routes_json = 17;
+  string tool_policy_json = 18;
 }
 
 message GetAgentRuntimeStatusRequest {
