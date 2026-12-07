@@ -1,5 +1,53 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## PASS — Hermes cancel through Compose application images — 2026-12-08
+
+Baseline: `feature/stage-5.1-runtime-adapters`, HEAD `d4f3d1a62298829959b58c3f7e921e96d22c5234`, clean working tree. Це новий автоматизований cancel E2E, не повторне зарахування попередніх execution PoC. Production-код і критерії етапу не змінювалися. **Stage 5.1 partially completed.**
+
+### Ізоляція та application images
+
+Окремий Compose project **`aicc-hermes-cancel-777b766870`** використав справжній Hermes **v0.23.1**, pinned official image `nousresearch/hermes-agent@sha256:276d44685c65c0cb2a25f190b63c65c8906f9dc76486fb1c05ae71b5826bda08` (локальний image ID `sha256:ed43b1c44a722eff23041b7db2f3866ac80edc33650104a684837830d3798cd3`). Дві internal networks, власні PostgreSQL/RabbitMQ, нові тестові volumes і синтетичні credentials; без host ports, основного `.env`, реальних ключів або зовнішнього model route. Локальний backend лише приймає completion request і утримує відповідь за barrier; release endpoint відсутній. Tools і fallback вимкнені.
+
+Шість application images зібрано з цього clean HEAD у початковому disposable project `aicc-hermes-cancel-3a460a067c`, потім використано ті самі image IDs під окремими тегами фінального project. Revision labels і відповідність фактично запущених контейнерів перевірено; це **Compose application images, не Kestrel/test bridge**.
+
+| Application | Built and running image ID |
+| --- | --- |
+| Identity | `sha256:5bace1eec4c8d72b04e0822e0fb5e18f94a32c24f86d654f095d7138b2b79fa6` |
+| ControlPlane | `sha256:a3841b32dd4308002df4909d37390280c9fa086dc86312df947ecdeba5c14470` |
+| Orchestrator | `sha256:4974008854ebdcf6131e85a50a89490c815c5c65a1c86658348ffa362ec0ebd4` |
+| Integrations | `sha256:7105ce571a9698864d8ba80bb61093493d2055dbc5a3ae30bec400af858ae012` |
+| Worker | `sha256:03805b90a36384026802c91fe71fde70cc65d4aa2c571ef80b046c59071d3f04` |
+| API Gateway | `sha256:c18524d5fbb3baf9686a848364fcba721fa823dde721f0bbbeb62fe686e62f2b` |
+
+Перед сценарієм **10 runtime services healthy**, чотири штатні migration jobs і два init jobs — **Exited (0)**. На новій тестовій БД Integrations EF history підтвердила всі 18 міграцій до `20261207001729_AddOpenClawGatewayHealthBinding`, включно з `20261126231249_AddHermesExecutionGrants`. Це fresh-schema deployment, не додатковий upgrade-тест.
+
+### Штатний cancel і докази upstream stop
+
+Синтетичний Admin пройшов штатний Gateway login/password change та видав owner-scoped Hermes grant (**HTTP 200**). Агент створений через штатний API, один `POST /api/orchestrator/v1/runs` повернув **202**. Після цього barrier підтвердив один pending completion request, а GET ExternalExecution — **Running** зі вже збереженим upstream ID. Безпосередньо перед cancel Hermes Runs API та його власна SQLite history показували той самий єдиний Run у стані **running**.
+
+- Run: **`0a11bf95-a752-4200-bcb2-2858713f8815`**.
+- Step: **`6c523811-7ea5-40e5-82d3-d20bee529603`**.
+- ExternalExecution: **`a59c3bb5-d72c-5e51-8c5f-7ff93578603a`**.
+- Upstream Hermes Run: **`run_8a40c4105e474d889bab49cec7f5d3de`**.
+
+| Перевірка цього прогону | Фактичний результат |
+| --- | --- |
+| Cancel через AiControlCenter | `POST /api/orchestrator/v1/runs/{runId}/cancel` — **202**, відповідь ще **Running**, не terminal confirmation |
+| Вихідні виклики самого Integrations | **1 POST /v1/runs**, **1 POST /v1/runs/run_8a40c4105e474d889bab49cec7f5d3de/stop**, потім **1 GET** для цього самого upstream ID; підтверджено allowlisted structured HttpClient method/URI metadata |
+| Фактичний upstream outcome | Hermes `GET /v1/runs/{id}` — **200 / cancelled**; власна SQLite history — рівно **1** Run, той самий ID, **cancelled** |
+| Фінальні стани AiControlCenter | Run **Cancelled**, Step **Failed** із completion timestamp, ExternalExecution **Cancelled / TransportAccepted / runtime_execution_cancelled**, upstream ID незмінний |
+| Підтвердження скасування в persistence | `cancellationRequestedAt=2026-12-07T23:36:40.014479Z`, `cancellationConfirmedAt=2026-12-07T23:36:43.795854Z`; Run і Step мають збережені completion timestamps, звірені read-only SQL |
+| Фінальні лічильники до cleanup | **1 upstream Run / 1 Start / 1 stop / 1 completion POST / 0 catalog GET / 0 tools**; другого Start немає |
+| Окрема перевірка backend transport | **peerDisconnected=true, pending=0, responseSent=false, barrierHeld=true** ще до зупинки project: запит до локального backend перервано; природної успішної відповіді не було |
+
+Step **Failed** при Run **Cancelled** — чинне представлення cancellation в Worker/Orchestrator, не твердження про Step=Cancelled. HTTP acknowledgement stop або локальний статус окремо не зараховувалися: після реального stop Integrations виконав polling, ExternalExecution отримав підтверджене cancellation, а Hermes зберіг terminal **cancelled**. Тестовий controller **не викликав `/stop` напряму**; прямі upstream звернення сценарію були лише читанням status/history. Переривання backend підтверджене окремим socket-disconnect barrier, а не виведене лише зі стану Run.
+
+### Початкові збої harness та межі висновку
+
+Початковий project `aicc-hermes-cancel-3a460a067c` залишився **BLOCKED** на Compose deployment після успішної збірки images, до створення контейнерів і Run; точну причину deployment-відмови не встановлено. Фінальний project використав перевірені вільні явні підмережі. Перший підсумковий assertion фінального сценарію показав **FAILED**, бо regex зовнішнього harness захопив JSON-суфікс у URI й помилково нарахував 0 stop/polls. Цей артефакт збережено, не підмінено. Окремий audit уже отриманих доказів прочитав структуровані `State.HttpMethod`/`State.Uri` зі зупиненого Integrations і підтвердив **1 stop + наступний poll**; перевірив також збережені terminal timestamps у власній тестовій PostgreSQL. Усі 11 підсумкових audit checks — **PASS**, без нового Run, повторного cancel, ослаблення upstream assertions чи production-правок.
+
+Це доказ скасування одного прийнятого Hermes Run з утримуваним локальним backend, не тест реальної LLM, довільного провайдера або основного стека. Повні suites не запускалися й їхні попередні числа не зараховані як нові. n8n/OpenClaw cancellation і критерії 5.1 не змінені. Обидва створені projects зупинені; у фінального project **0 running containers**, усі **5 volumes збережено**. Для read-only SQL audit піднімалася тільки його PostgreSQL і була знову зупинена; runtime/Worker повторно не запускалися. Основний стек, credentials і volumes не змінювалися. Evidence JSON, тимчасові Compose/config/harness і синтетичні секрети залишилися поза репозиторієм. Змінено лише цей acceptance-звіт; staging, commit і push не виконувалися.
+
 ## PASS — OpenClaw Gateway availability, independent of execution approval — report 2026-12-08
 
 Baseline: `feature/stage-5.1-runtime-adapters`, HEAD `3ec7928b37f2d5d77f74bdb6dbda8746532cecd6`, clean working tree. No pending Hermes cancel changes were present. Tests and the real Compose evidence below were obtained on **2026-12-07**; this report was finalized on 2026-12-08. **Stage 5.1 partially completed.** No cancellation implementation, Hermes/n8n production adapter, Worker, Gateway routing or execution feature flag was changed.
