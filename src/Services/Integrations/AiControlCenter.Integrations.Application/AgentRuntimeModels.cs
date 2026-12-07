@@ -18,10 +18,12 @@ public sealed record AgentRuntimeCapabilities(
     bool Experimental = false,
     bool ControlledExecutionEnabled = false);
 
-public sealed record AgentRuntimeHealth(bool Healthy, string Code, string? SafeMessage, DateTimeOffset CheckedAt);
+public sealed record AgentRuntimeHealth(bool Healthy, string Code, string? SafeMessage, DateTimeOffset CheckedAt,
+    int? ProfileRevision = null, int? CredentialVersion = null);
 public sealed record AgentRuntimeCatalogDto(AgentRuntimeKind RuntimeType, string DisplayName,
     AgentRuntimeConnectionStatus Status, int ConfiguredConnections, int HealthyConnections,
-    AgentRuntimeCapabilities Capabilities, DateTimeOffset? LastCheckedAt, string? SafeReason);
+    AgentRuntimeCapabilities Capabilities, DateTimeOffset? LastCheckedAt, string? SafeReason,
+    OpenClawGatewayAvailability? GatewayAvailability = null);
 
 public enum AgentRuntimeExecutionState { Submitted, Running, Succeeded, Failed, Cancelled, TimedOut, Ambiguous }
 public enum AgentRuntimeDispatchEvidence { NotStarted, DispatchStarted, TransportAccepted, OutcomeUnknown }
@@ -91,4 +93,5 @@ public sealed record AgentRuntimeConnectionDto(
     string? LastSafeError,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    uint Version);
+    uint Version,
+    OpenClawGatewayAvailability? GatewayAvailability = null);

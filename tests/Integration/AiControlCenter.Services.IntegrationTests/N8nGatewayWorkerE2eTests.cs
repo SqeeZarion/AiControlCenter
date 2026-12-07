@@ -178,7 +178,8 @@ public sealed partial class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDis
                 .Append("20261126231249_AddHermesExecutionGrants")
                 .Append("20261129195611_AddOpenClawInternalBindings")
                 .Append("20261201224706_AddOpenClawCredentialProfileRevision")
-                .Append("20261202230806_AddOpenClawExecutionGrants"), upgraded);
+                .Append("20261202230806_AddOpenClawExecutionGrants")
+                .Append("20261207001729_AddOpenClawGatewayHealthBinding"), upgraded);
             Assert.True(await AdmissionTableExistsAsync());
             Assert.False(db.Database.HasPendingModelChanges());
             output.WriteLine($"EF upgrade: {PreviousMigration} -> {AdmissionMigration} -> {GrantMigration} -> Hermes grants -> internal OpenClaw tables -> credential profile revision -> OpenClaw grants; table absent -> present; history +6; pending model changes=0.");

@@ -41,6 +41,13 @@ export interface AgentRuntimeConnectionDto {
   createdAt: string;
   updatedAt: string;
   version: number;
+  gatewayAvailability?: OpenClawGatewayAvailability | null;
+}
+
+export interface OpenClawGatewayAvailability {
+  state: 'Available' | 'Unavailable' | 'NotChecked';
+  checkedAt: string | null;
+  code: string;
 }
 
 export interface AgentRuntimeCatalogDto {
@@ -52,4 +59,5 @@ export interface AgentRuntimeCatalogDto {
   capabilities: AgentRuntimeCapabilities;
   lastCheckedAt: string | null;
   safeReason: string | null;
+  gatewayAvailability?: OpenClawGatewayAvailability | null;
 }

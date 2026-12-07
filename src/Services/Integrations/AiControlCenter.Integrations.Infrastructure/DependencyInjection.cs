@@ -68,6 +68,8 @@ public static class DependencyInjection
         // Recovery is independent of new-dispatch admission; the adapter above is default-off.
         services.AddScoped<OpenClawCredentialStore>();
         services.AddScoped<IOpenClawRuntimeCredentials>(provider => provider.GetRequiredService<OpenClawCredentialStore>());
+        services.AddSingleton(new OpenClawGatewayHealthOptions());
+        services.AddScoped<IOpenClawGatewayHealth, OpenClawGatewayHealth>();
         services.AddScoped<IOpenClawExecutionStore, OpenClawExecutionStore>();
         services.AddSingleton(new OpenClawTransportOptions());
         services.AddScoped<IOpenClawSessionFactory, OpenClawWebSocketSessionFactory>();

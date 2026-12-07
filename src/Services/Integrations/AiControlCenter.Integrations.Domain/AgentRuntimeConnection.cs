@@ -48,6 +48,8 @@ public sealed class AgentRuntimeConnection
     public string ConfigurationJson { get; private set; } = "{}";
     public AgentRuntimeConnectionStatus Status { get; private set; }
     public DateTimeOffset? LastHealthCheckAt { get; private set; }
+    public int? GatewayHealthProfileRevision { get; private set; }
+    public int? GatewayHealthCredentialVersion { get; private set; }
     public string? LastSafeErrorCode { get; private set; }
     public string? LastSafeError { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
@@ -92,6 +94,16 @@ public sealed class AgentRuntimeConnection
         Status = AgentRuntimeConnectionStatus.NotConfigured;
         LastSafeErrorCode = LastSafeError = null;
         UpdatedAt = now.ToUniversalTime();
+    }
+
+    public void MarkGatewayHealth(bool available, string code, DateTimeOffset now, int? profileRevision, int? credentialVersion)
+    {
+        if (RuntimeType != AgentRuntimeKind.OpenClaw) throw new InvalidOperationException("OpenClaw Gateway health only.");
+        MarkHealth(available ? AgentRuntimeConnectionStatus.Healthy : AgentRuntimeConnectionStatus.Degraded,
+            code, null, now);
+        GatewayHealthProfileRevision = profileRevision;
+        GatewayHealthCredentialVersion = credentialVersion;
+        if (profileRevision is null || credentialVersion is null) LastHealthCheckAt = null;
     }
 
     public void Revoke(DateTimeOffset now)

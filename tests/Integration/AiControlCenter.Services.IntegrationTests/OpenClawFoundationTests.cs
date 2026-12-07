@@ -387,9 +387,10 @@ public sealed class OpenClawFoundationTests : IAsyncLifetime
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IntegrationsDbContext>();
         var migrator = db.Database.GetService<IMigrator>();
-        await migrator.MigrateAsync("20261126231249_AddHermesExecutionGrants");
         var connection = await Connection(services);
         var before = JsonSerializer.Serialize(await db.AgentRuntimeConnections.AsNoTracking().SingleAsync(x => x.Id == connection.Id));
+        // Keep genuine legacy data/schema at upgrade without querying old columns through the latest ORM.
+        await migrator.MigrateAsync("20261126231249_AddHermesExecutionGrants");
         await migrator.MigrateAsync();
         var saved = await db.AgentRuntimeConnections.AsNoTracking().SingleAsync(x => x.Id == connection.Id);
         Assert.Equal(before, JsonSerializer.Serialize(saved));

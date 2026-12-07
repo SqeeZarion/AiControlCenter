@@ -7,6 +7,7 @@ import {
   AgentRuntimeCatalogDto,
   AgentRuntimeConnectionDto,
   AgentRuntimeKind,
+  OpenClawGatewayAvailability,
 } from './runtime.models';
 
 @Component({
@@ -26,6 +27,13 @@ export class RuntimeConnectionsComponent implements OnInit {
   readonly error = signal('');
   readonly editing = signal<AgentRuntimeConnectionDto | null>(null);
   readonly canManage = computed(() => this.auth.hasAnyRole(['Admin', 'Developer']));
+  gatewayLabel(health?: OpenClawGatewayAvailability | null): string {
+    return health?.state === 'Available'
+      ? 'Gateway доступний'
+      : health?.state === 'Unavailable'
+        ? 'Gateway недоступний'
+        : 'Gateway не перевірено';
+  }
   readonly form = this.fb.nonNullable.group({
     runtimeType: ['Hermes' as Exclude<AgentRuntimeKind, 'NativeOpenAI'>, Validators.required],
     displayName: ['', [Validators.required, Validators.minLength(2), Validators.maxLength(100)]],

@@ -10,7 +10,8 @@ public sealed class AgentRuntimeConnectionService(
     IProviderCredentialProtector protector,
     IIntegrationsUnitOfWork unitOfWork,
     TimeProvider timeProvider,
-    AgentRuntimeEndpointPolicy endpointPolicy)
+    AgentRuntimeEndpointPolicy endpointPolicy,
+    IOpenClawGatewayHealth? gatewayHealth = null)
 {
     public async Task<IReadOnlyCollection<AgentRuntimeConnectionDto>> ListAsync(Guid ownerUserId,
         CancellationToken cancellationToken)
@@ -56,7 +57,7 @@ public sealed class AgentRuntimeConnectionService(
                 .ThenByDescending(x => x.LastHealthCheckAt).First();
             result.Add(new(runtime, runtime.ToString(), aggregateStatus, runtimeItems.Length, healthy,
                 representative.Capabilities, representative.LastHealthCheckAt,
-                representative.LastSafeError ?? representative.Capabilities.SafeReason));
+                representative.LastSafeError ?? representative.Capabilities.SafeReason, representative.GatewayAvailability));
         }
         return result;
     }
@@ -180,6 +181,12 @@ public sealed class AgentRuntimeConnectionService(
         }
         var adapter = Adapter(connection.RuntimeType);
         var secret = Unprotect(connection);
+        if (connection.RuntimeType == AgentRuntimeKind.OpenClaw)
+        {
+            var probe = await adapter.GetHealthAsync(connection, secret, cancellationToken);
+            connection.MarkGatewayHealth(probe.Healthy, probe.Code, probe.CheckedAt, probe.ProfileRevision, probe.CredentialVersion);
+            return; // Gateway reachability is independent of the execution flag and Admin grant.
+        }
         var capabilities = await adapter.GetCapabilitiesAsync(connection, secret, cancellationToken);
         if (capabilities.Experimental && !capabilities.ControlledExecutionEnabled)
         {
@@ -234,7 +241,11 @@ public sealed class AgentRuntimeConnectionService(
             experimental ? AgentRuntimeConnectionStatus.Experimental : connection.Status, capabilities,
             connection.LastHealthCheckAt, experimental ? "runtime_experimental" : connection.LastSafeErrorCode,
             experimental ? capabilities.SafeReason : connection.LastSafeError,
-            connection.CreatedAt, connection.UpdatedAt, connection.Version);
+            connection.CreatedAt, connection.UpdatedAt, connection.Version,
+            connection.RuntimeType == AgentRuntimeKind.OpenClaw
+                ? gatewayHealth is null ? new("NotChecked", null, "openclaw_gateway_not_checked")
+                    : await gatewayHealth.ReadAsync(connection, cancellationToken)
+                : null);
     }
 
     private IAgentRuntimeAdapter Adapter(AgentRuntimeKind runtime) => adapters.SingleOrDefault(x => x.RuntimeType == runtime)

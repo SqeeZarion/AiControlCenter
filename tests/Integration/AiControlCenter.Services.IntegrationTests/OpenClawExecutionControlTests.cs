@@ -435,8 +435,9 @@ public sealed class OpenClawExecutionControlTests : IAsyncLifetime
         await using var provider = Services();
         await using var scope = provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IntegrationsDbContext>();
-        await db.Database.GetService<IMigrator>().MigrateAsync(PreviousMigration);
         var c = await Configured(provider);
+        // Seed with the current ORM, then establish the genuine previous schema before upgrading.
+        await db.Database.GetService<IMigrator>().MigrateAsync(PreviousMigration);
         var before = JsonSerializer.Serialize(await db.Set<OpenClawDeviceCredential>().AsNoTracking().SingleAsync());
         await db.Database.MigrateAsync();
         Assert.Contains(GrantMigration, await db.Database.GetAppliedMigrationsAsync());
@@ -580,7 +581,150 @@ public sealed class OpenClawExecutionControlTests : IAsyncLifetime
         "controlled-operation", "controlled-correlation", Guid.NewGuid().ToString("N"), "synthetic input", null,
         DateTimeOffset.UtcNow.AddMinutes(1), null, null, Guid.NewGuid(), ModelRoutesJson: "[]", ToolPolicyJson: "[]");
 
-    private ServiceProvider Services(string? connectionString = null, bool executionEnabled = false)
+    [Fact]
+    public async Task GatewayHealthIsIndependentOfGrantDefaultOffAndListNeverReconnects()
+    {
+        await using var provider = Services();
+        var c = await Configured(provider);
+        await Control(provider).SetAsync(c.OwnerUserId, c.Id, true, default);
+        var grant = await Control(provider).GetAsync(c.OwnerUserId, c.Id, default);
+        var healthy = await ValidateGateway(provider, c);
+        Assert.Equal("Available", healthy.GatewayAvailability!.State);
+        Assert.False(healthy.Capabilities.SupportsStart);
+        Assert.False(healthy.Capabilities.ControlledExecutionEnabled);
+        Assert.False(healthy.Capabilities.VerifiedContract);
+        AssertSafe(JsonSerializer.Serialize(healthy));
+        var handshakes = transport.Connections;
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<AgentRuntimeConnectionService>();
+            Assert.Equal("Available", Assert.Single(await service.ListAsync(c.OwnerUserId, default)).GatewayAvailability!.State);
+            Assert.Equal("Available", Assert.Single(await service.GetCatalogAsync(c.OwnerUserId, default),
+                x => x.RuntimeType == AgentRuntimeKind.OpenClaw).GatewayAvailability!.State);
+        }
+        Assert.Equal(handshakes, transport.Connections);
+        transport.Reject = true;
+        var unavailable = await ValidateGateway(provider, c);
+        Assert.Equal("Unavailable", unavailable.GatewayAvailability!.State);
+        Assert.Equal(grant, await Control(provider).GetAsync(c.OwnerUserId, c.Id, default));
+        Assert.Equal(0, transport.Starts);
+        Assert.Equal(0, transport.Waits);
+        await using var dbScope = provider.CreateAsyncScope();
+        Assert.Empty(await dbScope.ServiceProvider.GetRequiredService<IntegrationsDbContext>().Set<OpenClawExecutionBinding>().ToArrayAsync());
+    }
+
+    [Fact]
+    public async Task GatewayHealthWithoutGrantDoesNotIssueOneAndMissingCredentialsAreNotChecked()
+    {
+        await using var provider = Services();
+        var c = await Connection(provider);
+        await Management(provider).SetProfileAsync(c.OwnerUserId, c.Id, new(c.Endpoint, Profile(), c.Version), default);
+        var before = transport.Connections;
+        Assert.Equal("NotChecked", (await ValidateGateway(provider, c)).GatewayAvailability!.State);
+        Assert.Equal(before, transport.Connections);
+        var profile = await Management(provider).GetAsync(c.OwnerUserId, c.Id, default);
+        await Management(provider).ImportAsync(c.OwnerUserId, c.Id, Material(profile.ProfileRevision), default);
+        Assert.Equal("Available", (await ValidateGateway(provider, c)).GatewayAvailability!.State);
+        Assert.False((await Control(provider).GetAsync(c.OwnerUserId, c.Id, default)).Approved);
+        Assert.Equal(0, transport.Starts);
+    }
+
+    [Theory]
+    [InlineData("profile")]
+    [InlineData("credentials")]
+    [InlineData("credential-revoke")]
+    public async Task ChangedProfileOrCredentialsMaskPreviousGatewayHealth(string changed)
+    {
+        await using var provider = Services();
+        var c = await Configured(provider);
+        Assert.Equal("Available", (await ValidateGateway(provider, c)).GatewayAvailability!.State);
+        var p = await Management(provider).GetAsync(c.OwnerUserId, c.Id, default);
+        if (changed == "profile")
+            await Management(provider).SetProfileAsync(c.OwnerUserId, c.Id, new(c.Endpoint, Profile() with { AgentId = "changed" }, p.Version), default);
+        else if (changed == "credentials")
+            await Management(provider).ImportAsync(c.OwnerUserId, c.Id, Material(p.ProfileRevision), default);
+        else
+        {
+            await using var scope = provider.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<OpenClawCredentialStore>().RevokeAsync(c.OwnerUserId, c.Id, p.CredentialVersion!.Value, default);
+        }
+        var count = transport.Connections;
+        await using var read = provider.CreateAsyncScope();
+        var dto = Assert.Single(await read.ServiceProvider.GetRequiredService<AgentRuntimeConnectionService>().ListAsync(c.OwnerUserId, default));
+        Assert.Equal("NotChecked", dto.GatewayAvailability!.State);
+        Assert.Null(dto.GatewayAvailability.CheckedAt);
+        Assert.Equal(count, transport.Connections);
+    }
+
+    [Fact]
+    public async Task GatewayHealthOwnDeadlineCancelsHungHandshakeWithoutChangingGrant()
+    {
+        await using var provider = Services(healthTimeout: TimeSpan.FromMilliseconds(250));
+        var c = await Configured(provider);
+        await Control(provider).SetAsync(c.OwnerUserId, c.Id, true, default);
+        var grant = await Control(provider).GetAsync(c.OwnerUserId, c.Id, default);
+        transport.Block = true;
+        var check = ValidateGateway(provider, c);
+        await transport.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var dto = await check.WaitAsync(TimeSpan.FromSeconds(5)); // Watchdog is NOT the inspection cancellation token.
+        Assert.Equal("Unavailable", dto.GatewayAvailability!.State);
+        Assert.Equal("openclaw_gateway_timeout", dto.GatewayAvailability.Code);
+        Assert.Equal(grant, await Control(provider).GetAsync(c.OwnerUserId, c.Id, default));
+        Assert.Equal(0, transport.Starts);
+        Assert.Equal(0, transport.Waits);
+    }
+
+    private static async Task<AgentRuntimeConnectionDto> ValidateGateway(ServiceProvider provider, AgentRuntimeConnection connection)
+    {
+        await using var scope = provider.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<AgentRuntimeConnectionService>().ValidateAsync(connection.OwnerUserId, connection.Id, default);
+    }
+
+    [Fact]
+    public async Task CallerCancellationDoesNotBecomeGatewayTimeoutOrPersistAProbe()
+    {
+        await using var provider = Services();
+        var c = await Configured(provider);
+        transport.Block = true;
+        using var caller = new CancellationTokenSource();
+        await using var scope = provider.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<AgentRuntimeConnectionService>();
+        var check = service.ValidateAsync(c.OwnerUserId, c.Id, caller.Token);
+        await transport.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        caller.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => check);
+        await using var read = provider.CreateAsyncScope();
+        var dto = Assert.Single(await read.ServiceProvider.GetRequiredService<AgentRuntimeConnectionService>().ListAsync(c.OwnerUserId, default));
+        Assert.Equal("NotChecked", dto.GatewayAvailability!.State);
+        Assert.Equal(0, transport.Starts);
+        Assert.Equal(0, transport.Waits);
+    }
+
+    [Fact]
+    public async Task HealthMigrationPreservesExistingGrantButDoesNotTrustLegacyHealthyMetadata()
+    {
+        await using var provider = Services();
+        var c = await Configured(provider);
+        await Control(provider).SetAsync(c.OwnerUserId, c.Id, true, default);
+        Assert.Equal("Available", (await ValidateGateway(provider, c)).GatewayAvailability!.State);
+        var grant = await Control(provider).GetAsync(c.OwnerUserId, c.Id, default);
+        var calls = transport.Connections;
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IntegrationsDbContext>();
+            await db.Database.GetService<IMigrator>().MigrateAsync(GrantMigration);
+            await db.Database.MigrateAsync();
+            Assert.Null((await db.AgentRuntimeConnections.AsNoTracking().SingleAsync()).GatewayHealthCredentialVersion);
+        }
+        await using var read = provider.CreateAsyncScope();
+        var dto = Assert.Single(await read.ServiceProvider.GetRequiredService<AgentRuntimeConnectionService>().ListAsync(c.OwnerUserId, default));
+        Assert.Equal("NotChecked", dto.GatewayAvailability!.State);
+        Assert.Null(dto.GatewayAvailability.CheckedAt);
+        Assert.Equal(grant, await Control(provider).GetAsync(c.OwnerUserId, c.Id, default));
+        Assert.Equal(calls, transport.Connections);
+    }
+
+    private ServiceProvider Services(string? connectionString = null, bool executionEnabled = false, TimeSpan? healthTimeout = null)
     {
         var services = new ServiceCollection(); services.AddLogging();
         services.AddIntegrationsInfrastructure(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -591,6 +735,7 @@ public sealed class OpenClawExecutionControlTests : IAsyncLifetime
             ["AgentRuntimes:OpenClawExecution:Enabled"] = executionEnabled.ToString(),
         }).Build());
         services.Replace(ServiceDescriptor.Singleton<IOpenClawSessionFactory>(transport));
+        if (healthTimeout is not null) services.Replace(ServiceDescriptor.Singleton(new OpenClawGatewayHealthOptions { Timeout = healthTimeout.Value }));
         return services.BuildServiceProvider(validateScopes: true);
     }
     private WebApplicationFactory<IntegrationsApiMarker> Factory() => new WebApplicationFactory<IntegrationsApiMarker>().WithWebHostBuilder(builder =>
@@ -658,17 +803,20 @@ public sealed class OpenClawExecutionControlTests : IAsyncLifetime
     }
     private sealed class Handshakes : IOpenClawSessionFactory
     {
+        internal bool Block;
+        internal TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal int Connections, Starts, Waits;
         internal bool Reject;
         internal bool AllowExecution;
         internal string? ProfileAgentId;
         internal OpenClawPairedMaterial? LastMaterial;
-        public Task<IOpenClawSession> ConnectAsync(AgentRuntimeConnection connection, OpenClawPairedMaterial material, CancellationToken ct)
+        public async Task<IOpenClawSession> ConnectAsync(AgentRuntimeConnection connection, OpenClawPairedMaterial material, CancellationToken ct)
         {
             Connections++; LastMaterial = material;
             Assert.True(material.DeviceTokenOnly);
             if (Reject) throw new OpenClawTransportException("openclaw_rpc_rejected");
-            return Task.FromResult<IOpenClawSession>(new Session(this));
+            if (Block) { Entered.TrySetResult(); await Task.Delay(Timeout.InfiniteTimeSpan, ct); }
+            return new Session(this);
         }
         private sealed class Session(Handshakes owner) : IOpenClawSession
         {

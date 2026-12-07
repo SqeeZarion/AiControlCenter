@@ -56,6 +56,14 @@ namespace AiControlCenter.Integrations.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(2048)")
                         .HasColumnName("endpoint");
 
+                    b.Property<int?>("GatewayHealthCredentialVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("gateway_health_credential_version");
+
+                    b.Property<int?>("GatewayHealthProfileRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("gateway_health_profile_revision");
+
                     b.Property<DateTimeOffset?>("LastHealthCheckAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_health_check_at");

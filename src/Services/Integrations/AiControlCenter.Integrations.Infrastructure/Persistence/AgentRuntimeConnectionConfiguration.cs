@@ -22,6 +22,8 @@ internal sealed class AgentRuntimeConnectionConfiguration : IEntityTypeConfigura
         builder.Property(x => x.ConfigurationJson).HasColumnName("configuration_json").HasColumnType("jsonb");
         builder.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(32);
         builder.Property(x => x.LastHealthCheckAt).HasColumnName("last_health_check_at");
+        builder.Property(x => x.GatewayHealthProfileRevision).HasColumnName("gateway_health_profile_revision");
+        builder.Property(x => x.GatewayHealthCredentialVersion).HasColumnName("gateway_health_credential_version");
         builder.Property(x => x.LastSafeErrorCode).HasColumnName("last_safe_error_code").HasMaxLength(128);
         builder.Property(x => x.LastSafeError).HasColumnName("last_safe_error").HasMaxLength(AgentRuntimeConnection.SafeErrorMaxLength);
         builder.Property(x => x.CreatedAt).HasColumnName("created_at");

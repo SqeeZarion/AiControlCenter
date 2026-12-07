@@ -16,7 +16,8 @@ internal interface IOpenClawControlledAdmission
 }
 
 internal sealed class ControlledOpenClawAgentRuntimeAdapter(IOpenClawExecutionControl control,
-    IOptions<OpenClawExecutionOptions> options, OpenClawInternalRuntime runtime) : IAgentRuntimeAdapter
+    IOptions<OpenClawExecutionOptions> options, OpenClawInternalRuntime runtime,
+    IOpenClawGatewayHealth? gatewayHealth = null) : IAgentRuntimeAdapter
 {
     public AgentRuntimeKind RuntimeType => AgentRuntimeKind.OpenClaw;
     public async Task<AgentRuntimeCapabilities> GetCapabilitiesAsync(AgentRuntimeConnection connection, string? secret, CancellationToken cancellationToken)
@@ -36,12 +37,9 @@ internal sealed class ControlledOpenClawAgentRuntimeAdapter(IOpenClawExecutionCo
             SafeReason = access.Approved ? "openclaw_controlled_execution_approved" : access.Code
         };
     }
-    public async Task<AgentRuntimeHealth> GetHealthAsync(AgentRuntimeConnection connection, string? secret, CancellationToken cancellationToken)
-    {
-        var capabilities = await GetCapabilitiesAsync(connection, secret, cancellationToken);
-        return new(capabilities.ControlledExecutionEnabled, capabilities.SafeReason,
-            "Local administrative admission only; upstream agent/model/tools are not attested.", DateTimeOffset.UtcNow);
-    }
+    public Task<AgentRuntimeHealth> GetHealthAsync(AgentRuntimeConnection connection, string? secret, CancellationToken cancellationToken) =>
+        gatewayHealth?.CheckAsync(connection, cancellationToken)
+        ?? Task.FromResult(new AgentRuntimeHealth(false, "openclaw_gateway_not_checked", null, DateTimeOffset.UtcNow));
     public Task<AgentRuntimeStartResult> StartAsync(AgentRuntimeConnection connection, string? secret, AgentRuntimeStartRequest request, CancellationToken cancellationToken)
     {
         try

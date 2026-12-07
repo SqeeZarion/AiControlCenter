@@ -1,5 +1,80 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## PASS — OpenClaw Gateway availability, independent of execution approval — report 2026-12-08
+
+Baseline: `feature/stage-5.1-runtime-adapters`, HEAD `3ec7928b37f2d5d77f74bdb6dbda8746532cecd6`, clean working tree. No pending Hermes cancel changes were present. Tests and the real Compose evidence below were obtained on **2026-12-07**; this report was finalized on 2026-12-08. **Stage 5.1 partially completed.** No cancellation implementation, Hermes/n8n production adapter, Worker, Gateway routing or execution feature flag was changed.
+
+### Implementation and scope
+
+- The existing owner-scoped `POST /api/integrations/v1/agent-runtimes/{id}/validate` now probes OpenClaw through the production protocol-v4 WSS factory, current profile/TLS policy and confirmed paired-device credentials. Only the already proven authenticated `connect` handshake is used: no new RPC, `agent`, `agent.wait`, model call or execution binding. It proves **Gateway reachability**, not prepared-agent existence, model/tools policy or agent readiness.
+- A single **10-second** deadline covers credential lookup, connect and handshake; disposal aborts the socket without awaiting the remote close handshake. Internal timeout has safe code `openclaw_gateway_timeout`; caller cancellation propagates without saving a new result. Raw WSS errors, private identity and device token are not returned.
+- `gatewayAvailability` is separate from execution capabilities: `Available`, `Unavailable`, `NotChecked`, safe code and check time. GET list/catalog reads persisted metadata only. The Angular panel separately displays Gateway availability and server-derived execution permission; it does not present a successful handshake as permission or readiness. Stale generic health badges/codes/timestamps are not used as current OpenClaw availability.
+- Migration **`20261207001729_AddOpenClawGatewayHealthBinding`**, Integrations only, adds two nullable stamps to the existing connection health record: profile revision and credential version. Profile/endpoint/TLS or credentials changes/revocation mask the previous result as `NotChecked`; missing stamps do not turn legacy Healthy into a verified probe. The migration does not backfill grants or activate execution. Grant and health writes are independent; a network failure does not revoke approval.
+
+### RED → GREEN and new automated verification
+
+`OpenClawControlledStartTests.AdminGrantAloneIsNotEvidenceThatGatewayIsAvailable` first failed **0 passed / 1 failed / 0 skipped**, Expected false / Actual true: the old health implementation derived availability solely from grant. After the fix it passes in the full Integrations unit suite.
+
+| New verification in this task | Actual result |
+| --- | --- |
+| Integrations unit suite, including OpenClaw health/default-off and existing runtime adapter regressions | **350/350 passed, skipped 0** |
+| Focused integration filter: OpenClawExecutionControlTests, OpenClawOnboardingTests, OpenClawFoundationTests, HermesExecutionControlTests, N8nExecutionControlTests, N8nWorkflowInspectionDeadlineTests, IntegrationsMigrationTests | **126/126 passed, skipped 0** |
+| Additional `CallerCancellationDoesNotBecomeGatewayTimeoutOrPersistAProbe` and `HealthMigrationPreservesExistingGrantButDoesNotTrustLegacyHealthyMetadata` | **2/2 passed, skipped 0**, separate subsequent run; not included in the 126 |
+| Architecture tests | **3/3 passed** |
+| Focused Angular runtime panel | **5/5 passed**, including Available/Unavailable/NotChecked, separate permission, no automatic probe and suppression of stale fields |
+| Full Angular suite | **156/156 passed**, 23 files |
+| Release solution build | **0 warnings / 0 errors** |
+| Angular production build | **passed** |
+| Integrations EF pending-model check | **no pending changes**, synthetic nonconnecting design-time configuration |
+| Scoped C# whitespace / frontend Prettier | **passed** |
+
+New PostgreSQL health cases also prove no grant issuance by a successful probe without consent; an unchanged existing grant across Available → Unavailable and timeout; no Start/Wait/bindings; no list/catalog reconnect; invalidation by profile change, credential replacement and credential revoke; bounded hung-handshake cancellation synchronized by a signal rather than sleep; and preservation of an existing grant across the nullable health-stamp migration. The pre-existing default-off HTTP/gRPC Start rejection remains covered by the approval suite.
+
+Initial integration runs were not all green: **41 passed / 1 failed** in the 42-case approval run, then **90 passed / 1 failed** in the broader 91-case run. The two failures were old-schema fixture setup using the latest ORM before newly added nullable columns existed (`42703`), in approval/onboarding upgrade tests. Fixture arrangement now seeds the unchanged connection before migrating to the genuine previous schema; legacy data and the original upgrade assertions remain checked. The foundation fixture uses the same arrangement. The n8n E2E fixture changed only its expected EF history. No production Hermes/n8n behavior was changed. An initial npm argument-forwarding invocation was stopped without a test result; the successful focused/full frontend runs used the local Angular CLI directly.
+
+Commands: `rtk dotnet test` with the project/filter names above, `--configuration Release --no-restore --disable-build-servers --logger 'console;verbosity=minimal' --verbosity quiet`; `rtk node node_modules/@angular/cli/bin/ng.js test --watch=false` (focused run adds `--include=src/app/features/runtimes/runtime-connections.component.spec.ts`); `rtk dotnet build AiControlCenter.sln --configuration Release --no-restore --disable-build-servers --verbosity quiet`; local Angular CLI `build --configuration=production`; Integrations Infrastructure `dotnet ef migrations has-pending-model-changes --configuration Release --no-build` using its own design-time startup project. None of these automated tests uses external model APIs.
+
+### Real isolated Compose health up/down — PASS
+
+Project **`aicc-oc-health-46016b61f5`**, private subnet `10.252.200.0/24`, used real official OpenClaw **2026.11.3**, pinned digest `sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b`, native WSS with certificate pin and officially paired synthetic operator.read/write device credentials. Real JWT login/password change, paired-device import and owner Admin approval went through the normal API Gateway. No bridge, fixture transport, database grant write, main .env, main volumes or external model route was used.
+
+Six application images were built from this baseline plus the health candidate in the preceding isolated attempt `aicc-oc-health-1c0352ec9c`. The final fresh project reused those exact candidate image IDs under its own tags; production source did not change between attempts. Every running application container's image ID matched its tag:
+
+| Application | Image ID |
+| --- | --- |
+| Identity | `sha256:7f43cb8bef83f806eddc8f1b5f6140f56b082b0250e83aecda233c37eeaa358f` |
+| ControlPlane | `sha256:2471d2c97a15750a0b7ada11add3f3e84cc2020feb4eb1acadcf86796f766c22` |
+| Orchestrator | `sha256:9d07ce74be2c72e9c0efca88434f0f83519ec11e2dc06aa2ff8bf801fc38c5a9` |
+| Integrations | `sha256:9f07b6d7d447ec6db388a291a3dcc813e2f291d37518a201eb540cc7f5862081` |
+| Worker | `sha256:1635b28c79ede81e4967d2786fe358801e90e08b1343ee2d6c9a95305cfbdedb` |
+| API Gateway | `sha256:0f705f4d58e48de20fe4d75202499db5ea244be324b24b0088be841632bf7fdc` |
+
+Before the deliberate stop all **10 runtime services were healthy**; four migration and two initialization jobs exited **0**. Fresh test-DB EF history includes `20261207001729_AddOpenClawGatewayHealthBinding`; this Compose deployment is not an upgrade proof. Upgrade with preserved approval is separately covered by the PostgreSQL regression above. The execution option remained **false** throughout, even after the normal Admin approval.
+
+| Phase | Measured result |
+| --- | --- |
+| Imported credentials, before an explicit health probe | Cached availability **NotChecked** |
+| Gateway running, connection `0a0d6826-f877-46f4-9873-9de44450e344` | Validate **HTTP 200 / Available / openclaw_gateway_available**; grant approved, execution capability still disabled |
+| GET list after the successful probe | Cached Available and the same database-normalized timestamp; successful `hello-ok` handshake metadata **5 → 5**, proving no new WSS connection for this read |
+| Stop only the owned test `gateway` service, then validate again | **HTTP 200 / Unavailable / openclaw_gateway_unavailable** |
+| Approval after failure | **approved=true**, same profile/credential versions and timestamps; full safe grant metadata hash unchanged |
+| Final counters after the failed probe | **0 agent / 0 agent.wait / 0 completion POST / 0 catalog GET / 0 upstream Runs / 0 new execution bindings** |
+
+Upstream history was read from OpenClaw's own SQLite through a read-only test-volume reader after the Gateway stopped, not inferred only from HTTP calls. No AiControlCenter agent or Run was created. The backend stayed local/deterministic and received no model request. The UI was verified by Angular tests/build, not browser smoke or a frontend Compose image. This is a real application-images **health** proof, not a new execution/cancellation E2E and not main-stack verification.
+
+Earlier health harness attempts remain **BLOCKED**, not PASS: `aicc-oc-health-2fe1485251` compared seven-digit .NET timestamps with PostgreSQL microseconds as exact strings; `aicc-oc-health-0cd49a3f99` refused to create resources because the retained previous subnet overlapped; `aicc-oc-health-1c0352ec9c` used an unsupported log pattern `req connect` (both counters were 0). Only the external harness changed: database timestamp normalization plus the actually observed `hello-ok` marker with a positive, unchanged **5 → 5** count. No production assertion or timeout was weakened to achieve PASS.
+
+All created health test stacks were stopped; volumes/networks were retained. The overlap-blocked attempt created no Compose stack. Main stack, real credentials and volumes were not touched. Evidence JSON, synthetic settings, keys and absolute local paths remain outside Git. No staging, commit or push. Cancellation remains outside this task; **Stage 5.1 partially completed**.
+
+### Files changed for this task
+
+- Application: `AgentRuntimeConnectionService.cs`, `AgentRuntimeModels.cs`, new `OpenClawGatewayHealth.cs`.
+- Domain/persistence: `AgentRuntimeConnection.cs`, `AgentRuntimeConnectionConfiguration.cs`, `20261207001729_AddOpenClawGatewayHealthBinding.cs`, its Designer and `IntegrationsDbContextModelSnapshot.cs`.
+- Infrastructure: `DependencyInjection.cs`, `ControlledOpenClawAgentRuntimeAdapter.cs`, new `Runtimes/OpenClaw/OpenClawGatewayHealth.cs`.
+- Frontend: `runtime.models.ts`, `runtime-connections.component.ts`, `.html`, `.spec.ts`.
+- Tests: `OpenClawControlledStartTests.cs`, `OpenClawExecutionControlTests.cs`; old-schema fixture arrangement only in `OpenClawOnboardingTests.cs`/`OpenClawFoundationTests.cs`; expected migration history only in `N8nGatewayWorkerE2eTests.cs`.
+- Documentation: this report and `docs/architecture/agent-runtime-adapters.md`.
+
 ## P2 CLOSED / PASS — explicit preflight evidence and fresh OpenClaw Compose E2E — 2026-12-07
 
 Baseline: `feature/stage-5.1-runtime-adapters`, HEAD `4fac7118b11a93de39fe83985c2402541207ac46`, **0 staged / 35 modified / 6 untracked**. SHA-256 was captured for all 41 existing candidate files. Before this report update they were all unchanged: the fix adds changes only in three previously clean Orchestrator files and one new regression file. The preceding **FAILED** Compose record below is preserved as historical evidence; it is not relabeled PASS. **Stage 5.1 partially completed.**

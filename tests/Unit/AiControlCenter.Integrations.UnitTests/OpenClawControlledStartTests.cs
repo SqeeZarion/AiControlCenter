@@ -9,6 +9,16 @@ namespace AiControlCenter.Integrations.UnitTests;
 
 public sealed class OpenClawControlledStartTests
 {
+    [Fact]
+    public async Task AdminGrantAloneIsNotEvidenceThatGatewayIsAvailable()
+    {
+        var fixture = new Fixture();
+        var health = await fixture.Adapter.GetHealthAsync(fixture.Connection, null, default);
+        Assert.False(health.Healthy);
+        Assert.Equal(0, fixture.Connections);
+        Assert.Equal(0, fixture.Starts);
+    }
+
     [Theory]
     [InlineData("off")]
     [InlineData("implicit")]

@@ -6,6 +6,67 @@ import { RuntimeConnectionsComponent } from './runtime-connections.component';
 import { AgentRuntimeConnectionDto } from './runtime.models';
 
 describe('RuntimeConnectionsComponent verification boundaries', () => {
+  it.each([
+    ['Available', 'Gateway доступний', false, 'Заблоковано'],
+    ['Unavailable', 'Gateway недоступний', true, 'Дозволено'],
+    ['NotChecked', 'Gateway не перевірено', false, 'Заблоковано'],
+  ] as const)(
+    'separates OpenClaw %s from execution permission without automatically probing',
+    async (state, label, allowed, permission) => {
+      const api = {
+        list: vi.fn(() =>
+          of([
+            {
+              id: 'oc-health',
+              runtimeType: 'OpenClaw',
+              displayName: 'Synthetic Gateway',
+              endpoint: 'https://gateway:18789',
+              configurationJson: '{}',
+              secretFingerprint: null,
+              status: 'Healthy',
+              lastSafeErrorCode: 'stale_available_code_must_not_be_shown',
+              lastHealthCheckAt: 'stale_timestamp_must_not_be_shown',
+              capabilities: {
+                experimental: true,
+                verifiedContract: false,
+                controlledExecutionEnabled: allowed,
+              },
+              gatewayAvailability: {
+                state,
+                checkedAt: state === 'NotChecked' ? null : '2026-12-07T00:00:00Z',
+                code: 'safe_code',
+              },
+              createdAt: '',
+              updatedAt: '',
+              version: 1,
+            },
+          ]),
+        ),
+        catalog: vi.fn(() => of([])),
+        validate: vi.fn(),
+      };
+      await TestBed.configureTestingModule({
+        imports: [RuntimeConnectionsComponent],
+        providers: [
+          { provide: AuthStore, useValue: { hasAnyRole: () => true } },
+          { provide: RuntimeApiService, useValue: api },
+        ],
+      }).compileComponents();
+      const fixture = TestBed.createComponent(RuntimeConnectionsComponent);
+      fixture.detectChanges();
+      await vi.waitFor(() => expect(fixture.componentInstance.loading()).toBe(false));
+      fixture.detectChanges();
+      const text = fixture.nativeElement.textContent;
+      expect(text).toContain(label);
+      expect(text).toContain('Дозвіл на запуск');
+      expect(text).toContain(permission);
+      expect(text).not.toContain('Агент готовий до роботи');
+      expect(text).not.toContain('stale_available_code_must_not_be_shown');
+      expect(text).not.toContain('stale_timestamp_must_not_be_shown');
+      expect(api.validate).not.toHaveBeenCalled();
+    },
+  );
+
   it('keeps Experimental visible but distinguishes a server-granted controlled execution', async () => {
     const api = {
       list: vi.fn(() => of([])),

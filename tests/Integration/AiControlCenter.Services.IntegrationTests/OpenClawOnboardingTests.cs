@@ -293,9 +293,9 @@ public sealed class OpenClawOnboardingTests : IAsyncLifetime
         await using var scope = provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IntegrationsDbContext>();
         var migrator = db.Database.GetService<IMigrator>();
+        var c = await Connection(provider); // Current ORM seeds before nullable health columns are removed.
         await migrator.MigrateAsync("20261129195611_AddOpenClawInternalBindings");
         // Use raw SQL only for a pre-migration fixture whose model has no ProfileRevision column yet.
-        var c = await Connection(provider);
         var protector = scope.ServiceProvider.GetRequiredService<IProviderCredentialProtector>();
         var protectedMaterial = protector.ProtectRuntimeSecret("synthetic legacy protected data", new(AgentRuntimeKind.OpenClaw, c.OwnerUserId, c.Id, 1));
         await db.Database.ExecuteSqlInterpolatedAsync($"""
