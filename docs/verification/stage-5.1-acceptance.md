@@ -1,5 +1,109 @@
 # Stage 5.1 — corrective acceptance evidence
 
+## 5.1 завершено в погодженому обсязі — рішення від 2026-12-09
+
+Поточний статус: **5.1 завершено в погодженому обсязі**. На гілці `feature/stage-5.1-runtime-adapters`, HEAD `f84bff5f195c588652c27f81a40fcd8385e87188`, звірено кандидат **0 staged / 5 modified / 0 untracked**: план, архітектура, цей acceptance-звіт та HTTP/Angular регресії. До цієї документаційної зміни SHA-256 усіх п'яти файлів збіглися з фінальним кандидатом попереднього проходу. Production-код не змінений; обидва тестові файли цього разу не редагувалися.
+
+Підстава рішення — збережені докази, не новий прогін:
+
+- **Hermes isolation PASS `aicc-hermes-isolation-e0ba950954`:** два Runs одного owner/connection одночасно Running із різними persisted upstream IDs. A `ad839464-178b-4a05-b4f5-49830cbb6310` / `run_45fd098db21b48688e0521c03bed7533` отримав єдиний `/stop` через AiControlCenter та terminal `cancelled`; B `9751aa0a-63be-4b6a-bf63-573d20d41d6d` / `run_646b7a533b1844f98eb03b04c04d16f2` лишився активним до власного release й завершився Succeeded із persisted `HERMES_CANCEL_ISOLATION_B_OK`. Фінальні **2 Start / 1 stop A / 0 stop B / 2 upstream Runs / 2 completion POST**, без повторного Start. Звірено saved barrier/history/persistence evidence, а не лише підсумковий прапорець PASS.
+- **Негативні HTTP/Angular регресії:** нетермінальні n8n/OpenClaw fixtures мають owner-доступ, upstream ID та `Available=true / SupportsCancel=false`; HTTP відмовляє саме **409 / `External runtime does not support cancellation.`**, persisted state незмінний, stop calls=0. Angular не пропонує дії та не викликає cancel handler API. Це component HTTP/JWT/PostgreSQL tests із контрольованою Integrations capability boundary, **не реальний E2E зовнішніх n8n/OpenClaw runtime**.
+- Раніше отримані focused результати **9/9 backend** (4 integration + 3 domain + 2 adapter) та **24/24 Angular** залишаються результатами попереднього проходу. У цьому проході тести, Docker, міграції, Runs чи model APIs не запускалися. Закриття погодженого scope спирається також на попередні sync/async n8n, Hermes execution/health і OpenClaw controlled execution/recovery/health докази нижче, а не оголошує один Hermes тест перевіркою всіх інтеграцій.
+
+Межі рішення незмінні: **«Зупинити» стосується лише вибраного Hermes Run та його зовнішнього виконання; інші роботи не зачіпаються. Для n8n/OpenClaw зупинка вже прийнятої зовнішньої роботи не підтримується.** Revoke, timeout, HTTP acknowledgement і локальний статус не прирівнюються до фактичного upstream stop. OpenClaw лишається **default-off** з чинними scoped grants/paired credentials та без глобального Verified=true; n8n async v2 також лишається окремим opt-in контрактом. Ізольований PASS на application images не є активацією чи перевіркою основного стека, production rollout або real-LLM acceptance. TOCTOU n8n, обмеження health-представлення, непідтверджене recovery після рестарту OpenClaw Gateway та відсутність exactly-once гарантії збережені.
+
+Це явне рішення про завершення погодженого обсягу замість попередньої рекомендації «готовий до закриття». Старі `partially completed`/«ще не готовий» у датованих записах нижче описують історичний стан і не переписуються заднім числом; усі **FAILED/BLOCKED збережені окремо від PASS**, зокрема build timeout і некоректний JSON/SSE fixture. Переходу до 5.2, змін workflows, staging, commit або push немає.
+
+## PASS — selected-Run cancellation isolation and unsupported-runtime regressions — 2026-12-08
+
+Baseline: `feature/stage-5.1-runtime-adapters`, HEAD `f84bff5f195c588652c27f81a40fcd8385e87188`, **0 staged / 3 modified / 0 untracked**, усі три початкові правки — документація. Їх збережено; після нових доказів уточнено лише рекомендацію готовності та посилання на закриті gaps у плані/архітектурі. Production-код, migrations, runtime gates, capabilities і правила помилок workflows не змінені. Цей запис доповнює, а не підміняє попередній readiness review та single-Run Hermes PASS нижче.
+
+### Реальний Hermes Compose — два одночасні Runs
+
+Новий ізольований project **`aicc-hermes-isolation-e0ba950954`**: офіційний Hermes **v0.23.1**, pinned image `nousresearch/hermes-agent@sha256:276d44685c65c0cb2a25f190b63c65c8906f9dc76486fb1c05ae71b5826bda08`, власні internal networks/PostgreSQL/RabbitMQ/volumes та синтетичні credentials. Штатні JWT login/password change, owner Admin grant (**200**), створення агента й обох Runs (**202**) пройшли через API Gateway; Worker, Integrations та Hermes не підмінялися bridge. Runtime мав лише локальний deterministic backend, без tools, зовнішніх model routes чи fallback.
+
+Application images **повторно використані, не зібрані заново у PASS-спробі**. Перевірено шість image IDs і їхні revision labels з попереднього Hermes Compose: source commit `d4f3d1a62298829959b58c3f7e921e96d22c5234`. `git diff` між ним і поточним HEAD містить лише цей acceptance-файл; production tree незмінне. Фактично запущені IDs збігаються з таблицею шести images у попередньому single-Run cancel записі нижче. Це реальні application containers, не Kestrel host. Перед сценарієм **10 runtime services healthy**, чотири мігратори й два init jobs — **Exited (0)**; нова тестова БД, не upgrade основного стека.
+
+| Execution | AiControlCenter Run ID | ExternalExecution ID | Persisted upstream Hermes ID | Фінальні Run / Step / ExternalExecution; Hermes |
+| --- | --- | --- | --- | --- |
+| A | `ad839464-178b-4a05-b4f5-49830cbb6310` | `dd380f61-4ff3-975d-acff-9f3f770559e6` | `run_45fd098db21b48688e0521c03bed7533` | **Cancelled / Failed / Cancelled; cancelled** |
+| B | `9751aa0a-63be-4b6a-bf63-573d20d41d6d` | `c8de5933-b972-7859-a4b6-dc2caa4079b6` | `run_646b7a533b1844f98eb03b04c04d16f2` | **Succeeded / Succeeded / Succeeded; completed** |
+
+- **До cancel:** два незалежні backend barriers утримували по одному request; обидва local Runs — Running, обидва external executions мали збережені різні upstream IDs. Прямі read-only Hermes status/history показали два **running** Runs. Наступний read-only SQL audit додатково підтвердив **2 Runs / 1 owner / 1 connection / 2 ExternalExecutions**, ті самі різні upstream IDs.
+- **Cancel лише A:** controller викликав тільки `POST /api/orchestrator/v1/runs/{A}/cancel` (**202**), ніколи не викликав Hermes `/stop` напряму. Structured HttpClient metadata самого Integrations зафіксували один `POST /v1/runs/{upstream A}/stop`, після нього один GET для того самого ID. Hermes повернув terminal **cancelled**, AiControlCenter зберіг cancellation confirmation; Step=Failed — чинне представлення скасування. Backend A від'єднався до cleanup, не отримав release й не видав природної відповіді.
+- **B після terminal A, до release B:** local Run/ExternalExecution **Running**, upstream **running**, backend B **pending=true / released=false / responseSent=false / peerDisconnected=false**. CancellationRequestedAt/ConfirmedAt B відсутні; upstream ID незмінний. Це прямий доказ активності другого Run під час завершеного скасування першого, не припущення за ID.
+- **Відпущено тільки B:** synthetic control release повернув **200**; backend підтвердив `streamRequested=true` і повернув штатний SSE fixed-response. Run, Step та ExternalExecution B завершилися **Succeeded**, результат **`HERMES_CANCEL_ISOLATION_B_OK`** однаковий у Run та ExternalExecution й належить збереженому upstream B. Hermes status/history показали **completed** для цього ID. Повторний Start або Resume не виконувався.
+- **Фінальні лічильники після завершення B, до cleanup:** **2 POST Start / 1 POST stop A / 0 POST stop B / 2 upstream Runs / 2 local completion POST / 1 catalog GET / 0 tools**. Історія самого Hermes містить рівно A=cancelled та B=completed, не лише HTTP counters. На кожен backend barrier прийшов один completion request. Усі **9** E2E assertions — PASS; додаткові **4/4** read-only persistence/stop-state audit checks — PASS. Polling timestamps/revision B могли штатно оновлюватися; це не mutation від cancel A.
+
+### Негативні HTTP та Angular регресії n8n/OpenClaw
+
+Додано `OrchestratorRunTests.HttpCancelRejectsUnsupportedRuntimeWithCurrentAccessAndPreservesActiveExecution` — два theory cases, **N8n/OpenClaw**. Штатний Orchestrator HTTP test host, справжня JWT-перевірка, owner-доступ, production application/cancellation gRPC client і ізольована PostgreSQL. Integrations transport boundary контрольована: повертає **Available=true, SupportsCancel=false** для очікуваних owner/connection/runtime, перевіряє внутрішню авторизацію; це не реальні n8n/OpenClaw runtime або application-images E2E і не доказ видачі їхніх grants. Run/Step та ExternalExecution попередньо нетермінальні Running, upstream ID існує.
+
+Обидва POST отримали саме **409 / `External runtime does not support cancellation.`**; capability validation викликана рівно раз — отже відмова не через authentication, відсутній ID, terminal Run або unavailable connection. Cancel/stop transport calls — **0**. Hash повних збережених Run/Step/ExternalExecution rows до/після однаковий; revision, upstream ID, timestamps і відсутні cancellation markers збережені. GET до й після — **200 / Running**. Це перевірка фактичного endpoint, не лише DTO-десеріалізації.
+
+У `run-detail.component.spec.ts` додано два cases `does not offer or send cancellation for an active %s execution without cancel capability`. Catalog entry існує й явно має SupportsCancel=false при Healthy/current fixture; local Run і execution Running зі збереженим ID. Немає кнопок «Скасувати execution»/«Зупинити»; пряме звернення до handler не викликає `api.cancel`, не змінює Run і не показує pending success.
+
+| Новий прогін у цій задачі | Результат |
+| --- | --- |
+| Два нові HTTP cases + existing terminal-success/cancel race і Worker cancellation regressions | **4/4 passed, failed 0, skipped 0**, Release |
+| Orchestrator domain cancellation markers, terminal immutability та Run/Step cancellation | **3/3 passed, failed 0, skipped 0**, Release |
+| Integrations Hermes accepted-stop/NextPollAt та stable idempotency regressions | **2/2 passed, failed 0, skipped 0**, Release |
+| Focused Angular run-detail + run-api suites, фінальний кандидат | **24/24 passed**, 2 files; два unsupported-runtime cases нові |
+| Scoped Angular Prettier | **passed**; `git diff --check` — passed |
+
+Команди: `dotnet test` для відповідних Integration/Orchestrator Unit/Integrations Unit projects з `--configuration Release --no-restore --disable-build-servers` та filters за наведеними назвами; локальний Angular CLI `test --watch=false --include=src/app/features/runs/run-detail.component.spec.ts --include=src/app/features/runs/run-api.service.spec.ts`. Це focused перевірки, не новий full backend/Angular suite або окремий full Release solution build. Angular повторено після додаткового assertion явного false в існуючому catalog entry; фінальний результат знову 24/24, попередній запуск не підсумовується вдруге.
+
+### Збережені невдалі спроби та готовність
+
+- **BLOCKED `aicc-hermes-isolation-fe30f52cc3`:** свіжий Identity image build досяг 10-хвилинного command timeout; контейнерів і Runs не створено. Docker/WSL не скидалися; PASS використав перевірені source-equivalent images, як зазначено вище, не видається за свіжу успішну збірку.
+- **FAILED `aicc-hermes-isolation-c934468a96`:** A `99e672d4-f3e6-47bd-bd8b-f98a07dccd81`, upstream `run_8268dbaa59fa4a94818074b73834db22`, скасовано; B `96ae468a-b2bb-47d4-9aaf-f6490509e643`, upstream `run_caf3c0075ee64a89ab0462b7ccdd51ff`, лишався Running під barrier, але після release завершився **failed / hermes_run_failed**, а harness отримав `B-succeeded-after-release_timeout`. Безпечна upstream exception category — **EmptyStreamError**. Причина у зовнішньому backend fixture: JSON completion замість потрібного streaming SSE. Виправлено тільки fixture за вже перевіреним PoC-форматом; у новому project обидва requests явно зафіксували `streamRequested=true`, B — `responseProtocol=sse`. Попередні Run/history не переписувалися й не запускалися повторно. Read-only audit того FAILED також показав 2 Start / 1 stop A / 0 stop B; це не повний cancellation-isolation PASS. Невдалий direct read-only SQLite reader виправлено копіюванням DB/WAL у тимчасове сховище reader, без запису в retained runtime volume; він не рахується E2E.
+
+**Вердикт: готовий до закриття 5.1 за погодженим capability-обсягом**, із збереженням експериментальних/default-off меж і явного unsupported upstream stop n8n/OpenClaw. Дві прогалини попереднього readiness review — ізоляція двох Runs та негативні HTTP/Angular cases — тепер мають наведені докази. Це рекомендація після focused verification, **не автоматичне завершення етапу**: статус лишається **Stage 5.1 partially completed** до окремого рішення. Реальна LLM, основний deployment, OpenClaw Gateway restart recovery та exactly-once не заявляються; 5.2 не починається.
+
+Створені runtime projects зупинені, volumes збережено; початкова build-only спроба не мала контейнерів. Для фінального SQL audit запускалася тільки owned тестова PostgreSQL та була знову зупинена; Worker/Hermes після E2E не перезапускалися. Evidence JSON, тимчасові Compose/config/backend scripts і синтетичні ключі залишилися поза Git. Основний стек/DB/credentials/volumes не змінені; production-дефект не встановлено, production fix не робився. Staging, commit і push не виконувалися.
+
+## Readiness review — selected-Run stop semantics — 2026-12-08
+
+Документаційний перегляд на clean baseline `feature/stage-5.1-runtime-adapters`, HEAD `f84bff5f195c588652c27f81a40fcd8385e87188`. Docker, тести, Runs і model APIs у цьому проході **не запускалися**. Нижче розділені статичні висновки, наявні assertions та вже отримані докази; це не новий E2E PASS. Історичні записи нижче залишено без змін. **Stage 5.1 partially completed.**
+
+### Погоджений scope та актуалізація плану
+
+**«Зупинити» діє лише на вибраний `Run` і його зовнішнє виконання, якщо інтеграція підтримує підтверджену зупинку. Інші запущені роботи не зачіпаються.** Hermes має реальний cancel E2E. Для n8n і OpenClaw припинення вже запущеної зовнішньої роботи не підтримується; це явна межа можливостей, не успішне локальне скасування. Revoke, timeout, HTTP acknowledgement і локальний `Cancelled` окремо не доводять upstream stop.
+
+Раніший опис 5.1 у плані помилково залишав Hermes на health-only, OpenClaw без execution adapter, а callbacks — непідтвердженими. Поточний перевірений обсяг:
+
+| Runtime | Наявний доказ запуску, статусу й результату | Фактична зупинка прийнятої роботи |
+| --- | --- | --- |
+| n8n 2.47.5 | Sync v1 Compose `aicc-img-2ff266f2d6`: штатний grant, upstream ID/result, `0 → 1 → 1`; async v2 Compose `aicc-async-img-92b5c7bf01`: `0 → 0 → 1`, підписаний callback `202`, один durable receipt, Succeeded. Durable admission, crash/replay та populated-v1 upgrade мають окремі попередні тести. | Не підтримується ні v1, ні v2; callback completion не є cancel API. |
+| Hermes v0.23.1 | Compose `aicc-hermes-app-1a2c924978`: штатний grant, polling, збережений ID/result і `0 → 1 → 1`; локальний fixed-response backend. | Compose `aicc-hermes-cancel-777b766870`: один Run, один Start, один `/stop`, наступний polling, `running → cancelled`; запит до утримуваного backend перервано до cleanup. |
+| OpenClaw 2026.11.3 | Compose `aicc-oc-start-03a48cc86c`: штатні WSS/paired credentials/grant без bridge, `0 → 1 → 1`, після revoke NotStarted без upstream ID. Окремий health Compose `aicc-oc-health-46016b61f5` не запускав роботи; recovery з втратою Start-відповіді має окремі тести зі WSS double. | Не підтримується; Start-прапорець вимкнений за замовчуванням. Успішний Start/recovery не є доказом stop або recovery після рестарту самого OpenClaw Gateway. |
+
+Ці ізольовані application-images докази не є перевіркою основного стека чи реальної LLM. n8n v2 лишається окремим disabled-by-default контрактом; health не видає grant, глобальний Verified не підвищується. Старі FAILED/BLOCKED, TOCTOU n8n і межі recovery не усуваються зміною опису плану.
+
+### Що звірено за кодом
+
+- `run-detail.component.ts`: `runId` береться з `ActivatedRoute` відкритої сторінки. Дія «Скасувати execution» викликає `api.cancel(this.runId, operationId)`; `run-api.service.ts` формує `POST /api/orchestrator/v1/runs/{id}/cancel`. Це ID вибраного Run, не агента або connection і не глобальний stop.
+- `AgentRunEndpointExtensions` передає route ID і authenticated user у `CancelExternalAgentRunCommand`. `ExternalExecutionApplicationService.CancelAsync` перевіряє доступ, Running і delegated runtime, читає лише `ListByRunAsync(run.Id)` та передає cancellation client саме persisted upstream ID вибраного активного execution. EF repository фільтрує `AgentRunId == runId`; інші Runs цей шлях не перебирає.
+- `canCancel` вимагає активний Run/execution, upstream ID і server capability `supportsCancel=true`. Orchestrator повторно запитує Integrations; за непідтримуваної можливості кидає `AgentRunConflictException`, що HTTP handler відображає як **409**, до запису cancellation marker і виклику adapter. UI обробляє rejection як помилку й не встановлює успішний terminal статус оптимістично. Це статичне підтвердження, не новий негативний HTTP/Angular тест.
+- `CancellationRequestedAt` означає запит, не результат. Hermes accepted stop повертається як Running із подальшим polling; `CancellationConfirmedAt` з'являється при підтвердженому terminal cancellation. Worker зберігає Run=Cancelled і Step=Failed; terminal guards не дають пізній відповіді переписати збережений outcome. n8n/OpenClaw cancel capability відсутня.
+
+### Що покривають наявні тести й попередній E2E
+
+Цього разу прочитано assertions, але тести **не виконувалися повторно**, і нових passed/failed чисел немає:
+
+- Angular `uses an explicit operation id for external runtime cancellation` перевіряє POST на `run%2Fid/cancel` і body з operationId. `shows cancellation only for a capability-verified active external execution` має позитивний assertion видимості кнопки для активного Hermes; сам по собі він не доводить негативну матрицю n8n/OpenClaw або ізоляцію двох Runs.
+- `AgentRuntimeAdapterTests.HermesAcceptedStopIsPolledUntilTerminalState` перевіряє, що acknowledgement `stopping` лишає нормалізований Running і NextPollAt, а не одразу Cancelled; `HermesCancellationUsesStableIdempotencyKey` — стабільний ключ запиту. Наступний реальний terminal poll доведено окремим Compose cancel E2E нижче, не лише назвою unit-тесту.
+- `ExternalExecutionTests.CancellationRequestIsIdempotentAndConfirmationIsTerminal`, `CancellationCannotRewriteAnotherTerminalOutcome` та `AgentRunTests.ConfirmedCancellationTerminatesRunAndActiveStep` перевіряють markers/terminal guards і чинне представлення Step=Failed. `ExternalExecutionApplicationServiceTests.ConcurrentTerminalSuccessWinsOverCancellationReply` перевіряє гонку одного execution з terminal success, не два незалежні Runs.
+- `WorkerConsumerTests.DelegatedRuntimeCancellationCompletesRunAsCancelled` перевіряє Worker completion=Cancelled і StartCalls=1 через контрольований invoker; це не real Hermes stop. Реальний Compose `aicc-hermes-cancel-777b766870`, уже закомічений у baseline, окремо підтвердив той самий upstream ID у `/stop`, наступному GET та збереженому cancellation, **1 upstream Run / 1 Start / 1 stop / 1 completion POST** і розрив backend request до cleanup. Його початкові harness-збої нижче збережені; прогін тут не повторювався.
+
+### Вердикт і залишкова перевірка
+
+**Ще не готовий до закриття:** для погодженого правила «інші запущені роботи не зачіпаються» є адресний кодовий шлях, але немає прямого regression/E2E із двома одночасними Running Runs. Наявний single-Run Hermes PASS і гонка success/cancel в одному execution цього не доводять. Окремих HTTP/Angular негативних cancel-тестів для n8n/OpenClaw у переглянутому наборі також не знайдено; відхилення поки підтверджено кодом, не результатом цього прогону. Це verification gaps, не встановлений production-дефект.
+
+Найменша наступна задача: один ізольований Hermes cancel-isolation E2E з двома прийнятими Runs на тому самому owner/connection і незалежними backend barriers. Через AiControlCenter скасувати лише A; підтвердити `/stop` тільки для upstream A, його terminal cancelled та той самий upstream ID B, який лишається Running без cancellation markers або нав'язаного terminal outcome. Звичайні polling observations B можуть оновлювати timestamps/revision і не є побічним скасуванням. Потім звільнити тільки backend B, отримати його Succeeded без другого Start; порахувати всі upstream Runs і completion requests та виключити додатковий запуск. Негативні cancel-запити для непідтримуваних runtimes мають повертати rejection без mutation або upstream call, а UI не повинен показувати успіх.
+
+Непідтримуваний stop n8n/OpenClaw не оголошується вимогою реалізувати його всупереч погодженій capability policy. Реальна LLM, основний rollout, OpenClaw Gateway restart recovery і ширші можливості не зараховані як PASS і цим проходом не реалізуються. Увесь Stage 5.1 не позначається завершеним; 5.2 та правила помилок workflows не змінюються.
+
 ## PASS — Hermes cancel through Compose application images — 2026-12-08
 
 Baseline: `feature/stage-5.1-runtime-adapters`, HEAD `d4f3d1a62298829959b58c3f7e921e96d22c5234`, clean working tree. Це новий автоматизований cancel E2E, не повторне зарахування попередніх execution PoC. Production-код і критерії етапу не змінювалися. **Stage 5.1 partially completed.**

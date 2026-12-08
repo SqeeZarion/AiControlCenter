@@ -5,7 +5,7 @@ import { of, Subject } from 'rxjs';
 import { RealtimeService, RunStatusChangedEvent } from '../../core/realtime/realtime.service';
 import { RunApiService } from './run-api.service';
 import { RunDetailComponent } from './run-detail.component';
-import { AgentRunDto, AiProviderAttemptDto, RunStatus } from './run.models';
+import { AgentRunDto, AiProviderAttemptDto, ExternalExecutionDto, RunStatus } from './run.models';
 import { RuntimeApiService } from '../runtimes/runtime-api.service';
 
 describe('RunDetailComponent reconciliation', () => {
@@ -360,6 +360,79 @@ describe('RunDetailComponent reconciliation', () => {
 
     expect(fixture.nativeElement.textContent).toContain('Скасувати execution');
   });
+
+  it.each(['N8n', 'OpenClaw'])(
+    'does not offer or send cancellation for an active %s execution without cancel capability',
+    async (runtimeType) => {
+      runtimeApi.catalog.mockReturnValue(
+        of([
+          {
+            runtimeType,
+            displayName: runtimeType,
+            status: 'Healthy',
+            configuredConnections: 1,
+            healthyConnections: 1,
+            capabilities: { supportsStart: true, supportsStatus: true, supportsCancel: false },
+            lastCheckedAt: null,
+            safeReason: null,
+          },
+        ]),
+      );
+      const execution: ExternalExecutionDto = {
+        id: 'execution-unsupported',
+        runId: 'run-1',
+        runStepId: 'step-1',
+        stepSequence: 1,
+        runtimeType,
+        runtimeConnectionId: 'connection-current',
+        operationId: 'operation',
+        correlationId: 'correlation',
+        idempotencyKey: 'idempotency',
+        externalExecutionId: 'persisted-upstream',
+        status: 'Running',
+        dispatchState: 'TransportAccepted',
+        result: null,
+        safeErrorCode: null,
+        safeError: null,
+        createdAt: '2026-12-08T00:00:00Z',
+        updatedAt: '2026-12-08T00:00:01Z',
+        submittedAt: '2026-12-08T00:00:01Z',
+        completedAt: null,
+        nextPollAt: null,
+        pollAttempts: 1,
+        callbackSequence: 0,
+        deadlineAt: '2026-12-08T00:05:00Z',
+        cancellationRequestedAt: null,
+        cancellationConfirmedAt: null,
+      };
+      api.getExternalExecutions.mockReturnValue(of([execution]));
+      fixture.destroy();
+      fixture = TestBed.createComponent(RunDetailComponent);
+      fixture.detectChanges();
+      resolveRequest(requests.length - 1, {
+        ...run(5),
+        executionType: 'Ai',
+        runtimeType,
+        runtimeConnectionId: 'connection-current',
+      });
+      expect(fixture.componentInstance.run()?.status).toBe('Running');
+      expect(fixture.componentInstance.externalExecutions()[0].externalExecutionId).toBe(
+        'persisted-upstream',
+      );
+      expect(
+        fixture.componentInstance.runtimeCatalog().find((item) => item.runtimeType === runtimeType)
+          ?.capabilities.supportsCancel,
+      ).toBe(false);
+      expect(fixture.componentInstance.canCancel(execution)).toBe(false);
+      expect(fixture.nativeElement.textContent).not.toContain('Скасувати execution');
+      expect(fixture.nativeElement.textContent).not.toContain('Зупинити');
+      const before = JSON.stringify(fixture.componentInstance.run());
+      await fixture.componentInstance.cancelExecution(execution);
+      expect(api.cancel).not.toHaveBeenCalled();
+      expect(JSON.stringify(fixture.componentInstance.run())).toBe(before);
+      expect(fixture.componentInstance.cancellationPending()).toBeNull();
+    },
+  );
 
   function emit(revision: number): void {
     latestEvent.set({

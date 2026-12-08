@@ -1,6 +1,10 @@
 # Agent Runtime Adapters
 
-The separate, disabled-by-default [n8n async callback v2 contract](n8n-async-v2.md) adds signed terminal callbacks without replacing synchronous v1 or transferring its grants. Each execution pins an owner/connection-scoped callback key reference/version before dispatch; reconciliation of accepted work does not require a current dispatch grant. Stage 5.1 remains partially completed; the published-workflow TOCTOU limitation remains in force.
+## Статус на 9 грудня 2026
+
+**5.1 завершено в погодженому обсязі.** Рішення спирається на збережені acceptance-докази, зокрема два одночасні Hermes Runs у `aicc-hermes-isolation-e0ba950954` та негативні HTTP/Angular регресії unsupported cancellation. Зупинка діє лише на вибраний Hermes Run і його upstream execution; n8n/OpenClaw stop вже запущеної роботи не підтримують. Revoke, timeout і локальний статус не є доказом upstream stop. OpenClaw лишається default-off; закриття етапу не активує основний стек, не змінює grants/Verified або production readiness. Реальна LLM, recovery після рестарту OpenClaw Gateway та exactly-once не заявляються. Історичні дослідницькі snapshots і FAILED/BLOCKED у [acceptance-звіті](../verification/stage-5.1-acceptance.md) залишаються історією, не поточним статусом етапу. Цей прохід не запускає Docker/тести й не починає 5.2.
+
+The separate, disabled-by-default [n8n async callback v2 contract](n8n-async-v2.md) adds signed terminal callbacks without replacing synchronous v1 or transferring its grants. Each execution pins an owner/connection-scoped callback key reference/version before dispatch; reconciliation of accepted work does not require a current dispatch grant. The published-workflow TOCTOU limitation remains in force within the agreed scope.
 
 ## Призначення і межі
 
@@ -18,7 +22,7 @@ Stage 5.1 додає єдиний versioned контракт делегован�
 
 Агент AiControlCenter з OpenClaw має окреме nullable поле `systemInstructionMode`, яке зберігається в definition та Run snapshot. `AdditionalSystemInstructions` — лише явна згода на доповнення: `SystemPrompt` передається в `agent.extraSystemPrompt`, user input — тільки в `agent.message`. `None`/відсутній режим дозволяє лише відсутній текст. Заміна prompt, невідомий режим, непорожні model routes/tools та більше однієї спроби відхиляються до dispatch, а не тихо нормалізуються. `agentId` та session namespace беруться тільки з погодженого профілю. Нові nullable міграції ControlPlane/Orchestrator нічого не backfill-ять і не надають старим агентам additive consent. Dispatch не відкриває provider/model/tools overrides, pairing, stop або recovery після рестарту OpenClaw Gateway.
 
-Пізніший ізольований Compose-прогін `aicc-oc-start-03a48cc86c` отримав **PASS**: application images зі справжнім OpenClaw і локальним fixed-response backend підтвердили `0 → 1 → 1`; після revoke — `NotStarted` без upstream ID. Прапорець увімкнули лише в тестовому стеку, не в основному; за замовчуванням OpenClaw вимкнений. [Acceptance-звіт](../verification/stage-5.1-acceptance.md) зберігає також історію попереднього **FAILED**. Stage 5.1 — partially completed.
+Пізніший ізольований Compose-прогін `aicc-oc-start-03a48cc86c` отримав **PASS**: application images зі справжнім OpenClaw і локальним fixed-response backend підтвердили `0 → 1 → 1`; після revoke — `NotStarted` без upstream ID. Прапорець увімкнули лише в тестовому стеку, не в основному; за замовчуванням OpenClaw вимкнений. [Acceptance-звіт](../verification/stage-5.1-acceptance.md) зберігає також історію попереднього **FAILED**.
 
 ### Погодження як окремий адміністративний механізм
 
@@ -63,11 +67,11 @@ Grant містить лише owner/connection IDs, SHA-256 binding і approved/
 
 Polling прийнятого Hermes execution використовує owner-scoped observation resolution з повторною endpoint policy перевіркою, але без вимоги чинного NEW-dispatch grant. Worker redelivery користується persisted ExternalExecution; revoke не відкриває повторний Start. Відкликання допуску не змінює історичний Run/Step/result. Невідомий результат після входу в transport лишається Ambiguous; нових retry/fallback/Resume механізмів немає. Поточний cancel path не розширено, stop не вважається execution-tested лише через advertised capability.
 
-Admin довіряє runtime deployment за allowlisted DNS: grant не засвідчує hash upstream runtime/model і не виявляє зміну runtime за незмінним endpoint. Він не додає exactly-once чи нової гарантії idempotency. [Acceptance evidence](../verification/stage-5.1-acceptance.md) відокремлює fixed-response backend від справжньої LLM і новий Compose Gateway/Worker E2E від попереднього direct-adapter PoC. **Stage 5.1 partially completed.**
+Admin довіряє runtime deployment за allowlisted DNS: grant не засвідчує hash upstream runtime/model і не виявляє зміну runtime за незмінним endpoint. Він не додає exactly-once чи нової гарантії idempotency. [Acceptance evidence](../verification/stage-5.1-acceptance.md) відокремлює fixed-response backend від справжньої LLM і Compose Gateway/Worker E2E від попереднього direct-adapter PoC; рішення про завершення погодженого обсягу не змінює ці межі.
 
 ## Контрольований допуск n8n — 22 листопада 2026
 
-**Stage 5.1 partially completed.** За замовчуванням dispatch n8n заборонений, зокрема для legacy `Healthy` connections. Допуск не глобальний: тільки конкретний `(owner_user_id, runtime_connection_id)` може отримати persisted `n8n_execution_grants`. `Experimental=true` і `SupportsIdempotency=false` залишаються; `VerifiedContract=true` та `ControlledExecutionEnabled=true` повертаються лише для відповідного чинного допуску. Це перевірка конкретного pinned контракту, не production-readiness усього runtime.
+За замовчуванням dispatch n8n заборонений, зокрема для legacy `Healthy` connections. Допуск не глобальний: тільки конкретний `(owner_user_id, runtime_connection_id)` може отримати persisted `n8n_execution_grants`. `Experimental=true` і `SupportsIdempotency=false` залишаються; `VerifiedContract=true` та `ControlledExecutionEnabled=true` повертаються лише для відповідного чинного допуску. Це перевірка конкретного pinned контракту, не production-readiness усього runtime.
 
 ### Підготовка довіреного workflow
 
@@ -214,11 +218,17 @@ Terminal entity immutable: late polling/callback result, dispatch evidence і du
 
 ## Кероване скасування
 
+**«Зупинити» діє лише на вибраний `Run` і його зовнішнє виконання, якщо інтеграція підтримує підтверджену зупинку. Інші запущені роботи не зачіпаються.** Це не глобальна команда для connection, агента, Worker чи runtime Gateway.
+
 Кнопка скасування з'являється лише для owner-scoped delegated execution, яке має зовнішній ID і runtime capability `supportsCancel=true`. UI не визначає цю можливість самостійно: перед mutation Orchestrator повторно перевіряє capability через Integrations і перевіряє persisted owner, runtime type, connection та поточний стан Run.
+
+Фактична назва кнопки — «Скасувати execution». `RunDetailComponent` бере ID з маршруту відкритого Run; `RunApiService.cancel` передає його в `POST /api/orchestrator/v1/runs/{id}/cancel`. Orchestrator знаходить саме цей Run, перевіряє доступ користувача (або право Admin керувати чужими Runs) і вибирає активний ExternalExecution лише через `ListByRunAsync(run.Id)`. До Integrations передаються його persisted owner/connection/runtime та upstream ID; команда не перебирає інші Runs. Якщо capability відсутня, UI не пропонує дію, а forged HTTP cancel отримує `409` до cancellation mutation/adapter call. Це висновок зі статичного шляху, не твердження про новий HTTP-тест у цьому проході.
 
 `CancellationRequestedAt` зберігається до виклику adapter, а `CancellationConfirmedAt` — лише після підтвердженого terminal `Cancelled`. Повторний click використовує стабільний idempotency key, похідний від `ExternalExecution.Id`, і не створює інший cancel operation. Якщо transport outcome невідомий, execution стає `Ambiguous`, Run завершується fail-closed, а автоматичний redispatch, retry і fallback не дозволяються. Deterministic відмова cancel не підміняє поточний execution outcome.
 
-Hermes рекламує cancel capability за перевіреним Runs API. n8n fixture і OpenClaw її не рекламують, тому UI не пропонує cancel та Orchestrator відхиляє forged cancel request до виклику adapter.
+Hermes cancel підтверджений реальним Compose E2E `aicc-hermes-cancel-777b766870`: AiControlCenter викликав один `/v1/runs/{id}/stop`, після нього polling отримав `cancelled` для того самого ID; Run/ExternalExecution збережено як `Cancelled`, Step — як `Failed` із completion timestamp за чинним контрактом. Відповідь stop/HTTP `202` сама по собі не означає успіх. n8n v1/v2 і OpenClaw не рекламують cancel capability: зупинка вже запущеної роботи цими адаптерами не підтримується.
+
+Revoke grant блокує новий, ще не допущений dispatch, а не зупиняє прийняту роботу й не відкликає paired device token. Timeout або локальний terminal статус також не є доказом upstream stop. Початковий single-Run Hermes cancel E2E не перевіряв ізоляцію двох Runs; її окремо підтвердив новий Compose `aicc-hermes-isolation-e0ba950954`: два активні Runs одного owner/connection, лише A скасовано, B лишився Running до незалежного release й завершився Succeeded; `2 Start / 1 stop A / 0 stop B`. Негативні n8n/OpenClaw HTTP/Angular регресії окремо перевіряють unsupported cancellation без mutation або stop. Межі fixtures, повторно використаних application images та історія FAILED/BLOCKED наведені в [acceptance-звіті](../verification/stage-5.1-acceptance.md). Production-код, capabilities і workflow error policy цим уточненням не змінюються.
 
 ## Callback policy
 
@@ -277,7 +287,7 @@ Component real-n8n тест використовує окремі PostgreSQL і 
 ### Execution PoC blockers
 
 - Hermes v0.23.1: `POST /v1/runs` створює agent turn, а не deterministic no-op. Штатний custom-provider route дозволив fixed-response PoC та Compose Gateway/Worker E2E з локальним backend без зовнішніх model calls. Це не перевірка реальної LLM, stop чи production readiness; `VerifiedContract=false`, `Experimental=true` зберігаються. Новий dispatch потребує окремого owner/connection Admin-допуску, описаного вище.
-- OpenClaw 2026.11.3: пізніший ізольований Compose application-images прогін `aicc-oc-start-03a48cc86c` підтвердив **PASS / `0 → 1 → 1`** для controlled adapter зі scoped Admin grant і локальним fixed-response backend; після revoke — `NotStarted` без upstream ID. Це доказ тестового стека, не активація в основному: opt-in за замовчуванням вимкнений, `Unsupported` без opt-in і завжди `VerifiedContract=false`. Реальна LLM, stop та recovery після рестарту OpenClaw Gateway не підтверджені; Stage 5.1 — partially completed.
+- OpenClaw 2026.11.3: пізніший ізольований Compose application-images прогін `aicc-oc-start-03a48cc86c` підтвердив **PASS / `0 → 1 → 1`** для controlled adapter зі scoped Admin grant і локальним fixed-response backend; після revoke — `NotStarted` без upstream ID. Це доказ тестового стека, не активація в основному: opt-in за замовчуванням вимкнений, `Unsupported` без opt-in і завжди `VerifiedContract=false`. Реальна LLM і recovery після рестарту OpenClaw Gateway не підтверджені; зупинка вже прийнятого Run адаптером не підтримується.
 
 ### Manual browser verification
 
@@ -349,7 +359,7 @@ OpenClaw використовує ту саму дію перевірки connec
 
 Панель читає серверне `gatewayAvailability`: `Available`, `Unavailable` або `NotChecked`, із safe code і часом перевірки. Окремий рядок показує чинний серверний дозвіл на запуск; навіть доступний Gateway не обходить default-off або Admin grant. Успішний probe не створює grant, failure його не відкликає. GET list/catalog читають лише збережені дані й не відкривають WSS. Два nullable stamp-поля Integrations (`gateway_health_profile_revision`, `gateway_health_credential_version`, migration `20261207001729_AddOpenClawGatewayHealthBinding`) прив'язують результат до перевіреної конфігурації та credentials. Після їх зміни/відкликання або за відсутніх stamps старий результат не показується актуальним: `NotChecked`, без часу старого probe. Старі generic health metadata не є джерелом актуальної OpenClaw availability; UI використовує саме `gatewayAvailability`, включно з badge, safe code та timestamp. Сирі помилки WSS, ключі й device token не повертаються в цій моделі.
 
-Health probe не запускає Run або AI generation. Поточні persisted status: `NotConfigured`, `Healthy`, `Degraded`, `Unavailable`, `Unsupported`, `Unknown`, `Revoked`. `AuthenticationFailed` і `VersionMismatch` поки повертаються як safe error codes, а не окремі persisted enum values; це лишається Stage 5.1 health-model gap. Для діагностики перевіряйте:
+Health probe не запускає Run або AI generation. Поточні persisted status: `NotConfigured`, `Healthy`, `Degraded`, `Unavailable`, `Unsupported`, `Unknown`, `Revoked`. `AuthenticationFailed` і `VersionMismatch` повертаються як safe error codes, а не окремі persisted enum values; це відоме обмеження представлення health у погодженому обсязі, не відсутня health-перевірка. Рішення про закриття етапу не змінює цей контракт. Для діагностики перевіряйте:
 
 1. service DNS усередині Compose network, а не `localhost`;
 2. host у `AgentRuntimes:AllowedHosts`;
