@@ -56,7 +56,11 @@ internal sealed class AgentRunConfiguration : IEntityTypeConfiguration<AgentRun>
         builder.Property(run => run.DirectionCode).HasColumnName("direction_code").HasMaxLength(AgentRun.CodeMaxLength);
         builder.Property(run => run.DirectionVersion).HasColumnName("direction_version");
         builder.Property(run => run.ExecutionType).HasColumnName("execution_type").HasMaxLength(16);
+        builder.Property(run => run.RuntimeType).HasColumnName("runtime_type").HasMaxLength(32)
+            .HasDefaultValue("NativeOpenAI");
+        builder.Property(run => run.RuntimeConnectionId).HasColumnName("runtime_connection_id");
         builder.Property(run => run.SystemPrompt).HasColumnName("system_prompt").HasMaxLength(16000);
+        builder.Property(run => run.SystemInstructionMode).HasColumnName("system_instruction_mode").HasMaxLength(64);
         builder.Property(run => run.ModelRoutesJson).HasColumnName("model_routes_json").HasColumnType("jsonb");
         builder.Property(run => run.ToolPolicyJson).HasColumnName("tool_policy_json").HasColumnType("jsonb");
         builder.Property(run => run.MaxInputTokens).HasColumnName("max_input_tokens");

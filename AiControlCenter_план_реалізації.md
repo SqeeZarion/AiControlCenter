@@ -642,6 +642,8 @@ Live-екран використовує тільки фактичні health/st
 
 ### Етап 5.1. Адаптери n8n, OpenClaw і Hermes
 
+Статус на 9 грудня 2026: **5.1 завершено в погодженому обсязі**. Для n8n 2.47.5, Hermes v0.23.1 та OpenClaw 2026.11.3 є ізольовані Compose-докази на application images через штатний Gateway → RabbitMQ → Worker → Integrations, без test-only bridge. Це не перевірка або активація основного стека, реальної LLM чи загальна production readiness. Деталі, історичні FAILED/BLOCKED та межі доказів збережені в [acceptance-звіті](docs/verification/stage-5.1-acceptance.md).
+
 - створити спільний інтерфейс `IAgentRuntimeAdapter`;
 - створити типи runtime `NativeOpenAI`, `Hermes`, `OpenClaw` і `N8n`;
 - реалізувати окремий proof of concept для кожної системи;
@@ -652,7 +654,21 @@ Live-екран використовує тільки фактичні health/st
 - не передавати зовнішнім runtime зайві секрети або прямий доступ до бази;
 - додати health status кожної інтеграції в адмін-панель.
 
-Результат: агент у панелі може виконуватися нативним Worker або делегуватися n8n, OpenClaw чи Hermes через однаковий контракт.
+Поточний результат: Native Worker та delegated runtimes використовують спільний persisted contract із зовнішнім ID у `ExternalExecution`, terminal guards і fail-closed обробкою невідомого outcome; це не exactly-once та не дозвіл на blind retry/fallback/Resume.
+
+- **n8n:** синхронний JWT workflow v1, PostgreSQL durable admission до HTTP dispatch, content conflict та replay збереженого результату; owner/connection Admin approval. Окремий async v2 із підписаним callback, persisted key reference/version, atomic receipts і захистом від повторів перевірений на Compose; v2 вимкнений за замовчуванням, старі grants на нього автоматично не переносяться. Sync Compose `aicc-img-2ff266f2d6` підтвердив `0 → 1 → 1`, async Compose `aicc-async-img-92b5c7bf01` — `0 → 0 → 1` і callback `202`. Історичні дублікати upstream `8`/`9` перед durable admission не є поточним PASS.
+- **Hermes:** штатний Runs API, збережений upstream ID, polling і результат; Admin approval для конкретного owner/connection, інвалідація при зміні конфігурації/credentials та revoke до нового dispatch. Compose `aicc-hermes-app-1a2c924978` підтвердив `0 → 1 → 1` із локальним fixed-response backend. Окремий cancel E2E `aicc-hermes-cancel-777b766870` підтвердив один Start, один `/stop`, наступний polling того самого ID і upstream `running → cancelled`; запит до утримуваного backend перервався до cleanup. Це один скасований Run, не тест ізоляції двох одночасних Runs.
+- **OpenClaw:** protocol-v4 WSS/TLS, версійний профіль, імпорт уже спарених encrypted credentials та owner/connection Admin grant. Контрольований Start закритий за замовчуванням (`AgentRuntimes:OpenClawExecution:Enabled=false`); прапорець сам не обходить grant. `AdditionalSystemInstructions` передаються лише явно, model/tools overrides не приймаються. Compose `aicc-oc-start-03a48cc86c` підтвердив `0 → 1 → 1`, а після revoke — `NotStarted` без upstream ID; health Compose `aicc-oc-health-46016b61f5` — окрему доступність Gateway без запуску. Відновлення після втрати Start-відповіді перевірено окремими recovery-тестами; рестарт самого OpenClaw Gateway не підтверджено. Глобальний `VerifiedContract=true` не виставляється, експериментальні межі збережені.
+
+#### Погоджене правило «Зупинити»
+
+**«Зупинити» діє лише на вибраний `Run` і його зовнішнє виконання, якщо інтеграція підтримує підтверджену зупинку. Інші запущені роботи не зачіпаються.**
+
+Для Hermes є реальний cancel E2E через AiControlCenter; для n8n і OpenClaw зупинка вже запущеної зовнішньої роботи не підтримується. У чинному UI дія називається «Скасувати execution», використовує ID відкритого Run і показується лише за server capability `supportsCancel=true`; сервер перевіряє можливість повторно, а непідтримуваний cancel відхиляє, не видаючи його за успіх. HTTP `202` означає прийняття запиту, не підтвердження upstream stop. Успіх Hermes підтверджується наступним polling terminal `cancelled` і збереженням `CancellationConfirmedAt`; чинні підсумкові стани — Run/ExternalExecution `Cancelled`, Step `Failed`.
+
+Локальне завершення Run, timeout, revoke дозволу на нові запуски й фактична зупинка прийнятої роботи — різні події. Revoke не зупиняє вже прийнятий Run і не відкликає його credentials; timeout або локальний статус не доводять припинення upstream-роботи. Непідтримувана зупинка n8n/OpenClaw за цим погодженим правилом є явною capability-межею, а не прихованим успішним cancel.
+
+**Рішення про закриття від 9 грудня 2026: «5.1 завершено в погодженому обсязі».** Звірено збережені докази Compose E2E `aicc-hermes-isolation-e0ba950954`: два одночасні Hermes Runs одного owner/connection; лише A отримав `/stop` і terminal cancellation, B лишився Running до окремого release та завершився Succeeded зі своїм результатом. Фінально — `2 Start / 1 stop A / 0 stop B / 2 upstream Runs / 2 completion POST`, без повторних Start. HTTP-регресії для активних n8n/OpenClaw fixtures із доступним connection та upstream ID підтверджують саме `409` через unsupported cancellation без mutation/stop, а Angular не пропонує й не надсилає такої дії. Ці негативні HTTP-перевірки — component tests зі стандартною JWT-автентифікацією, PostgreSQL і контрольованою Integrations capability boundary, не real-runtime E2E. Зупинка стосується лише вибраного Hermes Run; для n8n/OpenClaw вона не підтримується. OpenClaw лишається default-off; закриття етапу не активує його чи інші інтеграції в основному стеку та не підвищує глобальний Verified. Попередні verification gaps погодженого правила закрито; історію невдалих fixture/build спроб збережено. У цьому документаційному проході Docker і тести не перезапускалися; 5.2 не розпочинається, правила помилок workflows не змінюються.
 
 ### Етап 5.2. Autonomous Agent Loop
 
@@ -931,12 +947,12 @@ Frontend не звертається напряму до RabbitMQ management API
 
 #### Модель стану підключення
 
-| Стан | Значення |
-| --- | --- |
-| `Connected` | Остання перевірка успішна й не старіша за визначений freshness interval |
-| `Degraded` | Сервіс відповідає, але залежність або частина функцій має проблему |
-| `Disconnected` | Підтверджена мережева помилка, timeout або кілька невдалих перевірок |
-| `Unknown` | Ще немає достатньо даних або стан застарів після паузи вкладки |
+| Стан           | Значення                                                                |
+| -------------- | ----------------------------------------------------------------------- |
+| `Connected`    | Остання перевірка успішна й не старіша за визначений freshness interval |
+| `Degraded`     | Сервіс відповідає, але залежність або частина функцій має проблему      |
+| `Disconnected` | Підтверджена мережева помилка, timeout або кілька невдалих перевірок    |
+| `Unknown`      | Ще немає достатньо даних або стан застарів після паузи вкладки          |
 
 Кожна картка показує `lastCheckedAt` і `lastSuccessfulAt`. Після перевищення freshness interval старий зелений стан повинен змінитися на `Unknown` або `Disconnected` відповідно до результатів перевірок.
 

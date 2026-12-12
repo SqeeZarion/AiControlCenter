@@ -81,6 +81,16 @@
             <dt>Версія</dt>
             <dd>{{ agent.version }}</dd>
           </div>
+          <div>
+            <dt>Runtime</dt>
+            <dd>
+              {{
+                !agent.runtimeType || agent.runtimeType === 'NativeOpenAI'
+                  ? 'Native Worker'
+                  : agent.runtimeType
+              }}
+            </dd>
+          </div>
         </dl>
         @if (!agent.isArchived && agent.status === 'Active') {
           <div class="launch-panel">

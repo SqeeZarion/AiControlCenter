@@ -57,7 +57,54 @@ public sealed class AgentDefinitionTests
         Assert.Throws<ArgumentException>(() => Create(name, "unicode-boundary"));
     }
 
+    [Fact]
+    public void DelegatedAiAgentRequiresRuntimeConnectionAndDoesNotPersistProviderRoutes()
+    {
+        var connectionId = Guid.NewGuid();
+
+        var agent = CreateAi(AgentRuntimeType.Hermes, connectionId, null);
+
+        Assert.Equal(AgentRuntimeType.Hermes, agent.RuntimeType);
+        Assert.Equal(connectionId, agent.RuntimeConnectionId);
+        Assert.Equal("[]", agent.ModelRoutesJson);
+    }
+
+    [Fact]
+    public void DelegatedAiAgentWithoutRuntimeConnectionIsRejected()
+    {
+        Assert.Throws<ArgumentException>(() => CreateAi(AgentRuntimeType.N8n, null, null));
+    }
+
+    [Fact]
+    public void NativeAiAgentRequiresModelRoutesAndIgnoresRuntimeConnection()
+    {
+        Assert.Throws<ArgumentException>(() => CreateAi(AgentRuntimeType.NativeOpenAI, Guid.NewGuid(), null));
+
+        var agent = CreateAi(AgentRuntimeType.NativeOpenAI, Guid.NewGuid(), "[{\"provider\":\"DeterministicTest\"}]");
+
+        Assert.Null(agent.RuntimeConnectionId);
+        Assert.NotNull(agent.ModelRoutesJson);
+    }
+
+    [Fact]
+    public void TestAgentCannotSelectDelegatedRuntime()
+    {
+        Assert.Throws<ArgumentException>(() => AgentDefinition.Create(
+            Guid.NewGuid(), Guid.NewGuid(), "Test", "test-runtime", null,
+            AgentDefinitionStatus.Active, AgentExecutionType.Test, Now,
+            runtimeType: AgentRuntimeType.OpenClaw, runtimeConnectionId: Guid.NewGuid()));
+    }
+
     private static AgentDefinition Create(string name, string code) => AgentDefinition.Create(
         Guid.NewGuid(), Guid.NewGuid(), name, code, null,
         AgentDefinitionStatus.Active, AgentExecutionType.Test, Now);
+
+    private static AgentDefinition CreateAi(AgentRuntimeType runtimeType, Guid? connectionId,
+        string? routes) => AgentDefinition.Create(
+        Guid.NewGuid(), Guid.NewGuid(), "AI Agent", "ai-agent", null,
+        AgentDefinitionStatus.Active, AgentExecutionType.Ai, Now,
+        systemPrompt: "You are a safe assistant.", modelRoutesJson: routes,
+        toolPolicyJson: "[]", maxInputTokens: 1000, maxOutputTokens: 500,
+        maxEstimatedCostUsd: 1, maxAttempts: 1, runtimeType: runtimeType,
+        runtimeConnectionId: connectionId);
 }

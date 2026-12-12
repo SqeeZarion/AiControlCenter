@@ -4,6 +4,8 @@ import {
   AgentRunDto,
   AgentRunListDto,
   AgentRunPreflightDto,
+  ExternalExecutionDto,
+  ExternalExecutionCancellationDto,
   RunFilters,
   TestRunOutcome,
 } from './run.models';
@@ -24,6 +26,12 @@ export class RunApiService {
     return this.http.get<AgentRunDto>(`${this.baseUrl}/${encodeURIComponent(id)}`);
   }
 
+  getExternalExecutions(id: string) {
+    return this.http.get<ExternalExecutionDto[]>(
+      `${this.baseUrl}/${encodeURIComponent(id)}/external-executions`,
+    );
+  }
+
   create(agentId: string, input: string, expectedOutcome?: TestRunOutcome) {
     const request =
       expectedOutcome === undefined ? { agentId, input } : { agentId, input, expectedOutcome };
@@ -33,6 +41,13 @@ export class RunApiService {
     return this.http.post<AgentRunDto>(`${this.baseUrl}/${encodeURIComponent(id)}/resume`, {
       operationId,
     });
+  }
+
+  cancel(id: string, operationId: string) {
+    return this.http.post<ExternalExecutionCancellationDto>(
+      `${this.baseUrl}/${encodeURIComponent(id)}/cancel`,
+      { operationId },
+    );
   }
 
   preflight(id: string) {

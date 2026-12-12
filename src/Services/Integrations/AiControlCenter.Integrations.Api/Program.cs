@@ -74,7 +74,10 @@ if (app.Environment.IsDevelopment())
 
 app.MapDefaultHealthEndpoints();
 app.MapProviderConnectionEndpoints();
+app.MapAgentRuntimeConnectionEndpoints();
 app.MapGrpcService<AiProviderExecutionGrpcService>()
+    .AllowAnonymous();
+app.MapGrpcService<AgentRuntimeExecutionGrpcService>()
     .AllowAnonymous();
 app.MapGet("/service-info", (IHostEnvironment environment) => Results.Ok(new
 {

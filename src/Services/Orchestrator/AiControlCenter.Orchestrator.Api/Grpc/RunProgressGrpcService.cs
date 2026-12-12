@@ -10,7 +10,8 @@ namespace AiControlCenter.Orchestrator.Api.Grpc;
 
 public sealed class RunProgressGrpcService(
     AgentRunApplicationService runs,
-    IOptions<WorkerGrpcOptions> options) : RunProgress.RunProgressBase
+    ExternalExecutionApplicationService externalExecutions,
+    IOptions<WorkerGrpcOptions> options, IConfiguration configuration) : RunProgress.RunProgressBase
 {
     private const string ApiKeyHeader = "x-worker-api-key";
 
@@ -46,6 +47,7 @@ public sealed class RunProgressGrpcService(
         {
             RunCompletionStatus.Succeeded => AgentRunStatus.Succeeded,
             RunCompletionStatus.Failed => AgentRunStatus.Failed,
+            RunCompletionStatus.Cancelled => AgentRunStatus.Cancelled,
             _ => throw new RpcException(new Status(StatusCode.InvalidArgument, "A valid completion status is required.")),
         };
         return Map(await ExecuteAsync(() => runs.CompleteAsync(new CompleteAgentRunCommand(
@@ -109,7 +111,107 @@ public sealed class RunProgressGrpcService(
             ids.MessageId, status, request.Reason), context.CancellationToken)));
     }
 
+    public override async Task<RunProgressReply> RegisterExternalExecution(
+        RegisterExternalExecutionRequest request, ServerCallContext context)
+    {
+        Authenticate(context);
+        var ids = ParseIds(request.RunId, request.MessageId);
+        if (!Guid.TryParse(request.ExecutionId, out var executionId) || executionId == Guid.Empty
+            || !Guid.TryParse(request.OwnerUserId, out var ownerId) || ownerId == Guid.Empty
+            || !DateTimeOffset.TryParse(request.DeadlineAt, out var deadline))
+            throw new RpcException(new Status(StatusCode.InvalidArgument,
+                "Valid execution, owner and deadline values are required."));
+        var connectionId = Guid.TryParse(request.RuntimeConnectionId, out var connection)
+            ? connection : (Guid?)null;
+        if (!string.IsNullOrEmpty(request.CallbackContract)
+            && (!configuration.GetValue<bool>("AgentRuntimes:N8nAsync:Enabled")
+                || request.CallbackContract != N8nCallbackEndpoints.Contract))
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, "Asynchronous callbacks are disabled."));
+        var result = await ExecuteAsync(() => externalExecutions.RegisterAsync(new(
+            executionId, ids.RunId, ids.MessageId, ownerId, request.StepSequence,
+            request.RuntimeType, connectionId, request.OperationId, request.CorrelationId,
+            request.IdempotencyKey, deadline, EmptyToNull(request.CallbackContract)), context.CancellationToken));
+        return new RunProgressReply
+        {
+            Accepted = result.Accepted,
+            AlreadyApplied = result.AlreadyApplied,
+            Revision = result.Revision,
+            Status = result.RunStatus.ToString(),
+            ExternalExecutionStatus = result.ExecutionStatus.ToString(),
+            ExternalDispatchState = result.DispatchState.ToString(),
+            ExternalExecutionId = result.ExternalExecutionId ?? string.Empty,
+            ExternalNextPollAt = result.NextPollAt?.ToString("O") ?? string.Empty,
+            ExternalDeadlineAt = result.DeadlineAt.ToString("O"),
+            ExternalResult = result.Result ?? string.Empty,
+            ExternalSafeErrorCode = result.SafeErrorCode ?? string.Empty,
+            ExternalSafeError = result.SafeError ?? string.Empty,
+            CallbackCorrelationId = result.CallbackCorrelationId?.ToString() ?? string.Empty,
+            CallbackContract = result.CallbackContract ?? string.Empty,
+            CallbackKeyReference = result.CallbackKeyReference ?? string.Empty,
+            CallbackKeyVersion = result.CallbackKeyVersion ?? 0,
+        };
+    }
+
+    public override async Task<RunProgressReply> ReconcileExternalExecution(
+        RegisterExternalExecutionRequest request, ServerCallContext context)
+    {
+        Authenticate(context);
+        var ids = ParseIds(request.RunId, request.MessageId);
+        if (!Guid.TryParse(request.ExecutionId, out var execution) || execution == Guid.Empty
+            || !Guid.TryParse(request.OwnerUserId, out var owner) || owner == Guid.Empty
+            || !Guid.TryParse(request.RuntimeConnectionId, out var connection)
+            || !DateTimeOffset.TryParse(request.DeadlineAt, out var deadline))
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Valid reconciliation binding is required."));
+        var result = await ExecuteAsync(() => externalExecutions.ReconcileAsync(new(execution,
+            ids.RunId, ids.MessageId, owner, request.StepSequence, request.RuntimeType, connection,
+            request.OperationId, request.CorrelationId, request.IdempotencyKey, deadline), context.CancellationToken));
+        if (result is null) return new RunProgressReply { Accepted = false };
+        return new RunProgressReply
+        {
+            Accepted = true,
+            AlreadyApplied = true,
+            Revision = result.Revision,
+            Status = result.RunStatus.ToString(),
+            ExternalExecutionStatus = result.ExecutionStatus.ToString(),
+            ExternalDispatchState = result.DispatchState.ToString(),
+            ExternalExecutionId = result.ExternalExecutionId ?? "",
+            ExternalNextPollAt = result.NextPollAt?.ToString("O") ?? "",
+            ExternalDeadlineAt = result.DeadlineAt.ToString("O"),
+            ExternalResult = result.Result ?? "",
+            ExternalSafeErrorCode = result.SafeErrorCode ?? "",
+            ExternalSafeError = result.SafeError ?? "",
+            CallbackCorrelationId = result.CallbackCorrelationId?.ToString() ?? "",
+            CallbackContract = result.CallbackContract ?? "",
+            CallbackKeyReference = result.CallbackKeyReference ?? "",
+            CallbackKeyVersion = result.CallbackKeyVersion ?? 0,
+        };
+    }
+
+    public override async Task<RunProgressReply> ReportExternalExecution(
+        ReportExternalExecutionRequest request, ServerCallContext context)
+    {
+        Authenticate(context);
+        var ids = ParseIds(request.RunId, request.MessageId);
+        if (!Guid.TryParse(request.ExecutionId, out var executionId) || executionId == Guid.Empty
+            || !Enum.TryParse<ExternalExecutionStatus>(request.Status, false, out var status)
+            || !Enum.TryParse<ExternalDispatchState>(request.DispatchState, false, out var dispatch)
+            || !Enum.IsDefined(dispatch) || request.DispatchState != dispatch.ToString())
+            throw new RpcException(new Status(StatusCode.InvalidArgument,
+                "Valid external execution status is required."));
+        var nextPollAt = DateTimeOffset.TryParse(request.NextPollAt, out var parsedPoll)
+            ? parsedPoll : (DateTimeOffset?)null;
+        return Map(await ExecuteAsync(() => externalExecutions.ReportAsync(new(
+            executionId, ids.RunId, ids.MessageId, status, dispatch,
+            EmptyToNull(request.ExternalExecutionId), EmptyToNull(request.Result),
+            EmptyToNull(request.SafeErrorCode), EmptyToNull(request.SafeError), nextPollAt,
+            HasExplicitDispatchEvidence: true),
+            context.CancellationToken)));
+    }
+
     private static async Task<RunProgressResult> ExecuteAsync(Func<Task<RunProgressResult>> action)
+        => await ExecuteAsync<RunProgressResult>(action);
+
+    private static async Task<T> ExecuteAsync<T>(Func<Task<T>> action)
     {
         try { return await action(); }
         catch (AgentRunNotFoundException)
@@ -119,6 +221,10 @@ public sealed class RunProgressGrpcService(
         catch (AgentRunConflictException exception)
         {
             throw new RpcException(new Status(StatusCode.FailedPrecondition, exception.Message));
+        }
+        catch (N8nCallbackKeyUnavailableException)
+        {
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, "Callback key binding is unavailable; no dispatch permitted."));
         }
         catch (AgentRunRuleViolationException exception)
         {
@@ -151,4 +257,6 @@ public sealed class RunProgressGrpcService(
         Revision = result.Revision,
         Status = result.Status.ToString(),
     };
+
+    private static string? EmptyToNull(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
 }

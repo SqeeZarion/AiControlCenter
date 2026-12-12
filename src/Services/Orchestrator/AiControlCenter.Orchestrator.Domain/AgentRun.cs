@@ -80,7 +80,13 @@ public sealed class AgentRun
         ExecutionType = snapshot.ExecutionType is "Test" or "Ai"
             ? snapshot.ExecutionType
             : throw new ArgumentException("Unknown execution type.", nameof(snapshot));
+        RuntimeType = RequireBounded(snapshot.RuntimeType, 32, nameof(snapshot.RuntimeType));
+        RuntimeConnectionId = snapshot.RuntimeConnectionId;
+        if (ExecutionType == "Ai" && RuntimeType != "NativeOpenAI"
+            && RuntimeConnectionId is null)
+            throw new ArgumentException("Delegated runtime connection is required.", nameof(snapshot));
         SystemPrompt = snapshot.SystemPrompt;
+        SystemInstructionMode = snapshot.SystemInstructionMode;
         ModelRoutesJson = snapshot.ModelRoutesJson;
         ToolPolicyJson = snapshot.ToolPolicyJson;
         MaxInputTokens = snapshot.MaxInputTokens;
@@ -109,7 +115,10 @@ public sealed class AgentRun
     public string DirectionCode { get; private set; } = string.Empty;
     public long DirectionVersion { get; private set; }
     public string ExecutionType { get; private set; } = string.Empty;
+    public string RuntimeType { get; private set; } = "NativeOpenAI";
+    public Guid? RuntimeConnectionId { get; private set; }
     public string? SystemPrompt { get; private set; }
+    public string? SystemInstructionMode { get; private set; }
     public string? ModelRoutesJson { get; private set; }
     public string? ToolPolicyJson { get; private set; }
     public int? MaxInputTokens { get; private set; }
@@ -301,14 +310,15 @@ public sealed class AgentRun
         DateTimeOffset now)
     {
         EnsureExecution(messageId);
-        if (Status is AgentRunStatus.Succeeded or AgentRunStatus.Failed)
+        if (Status is AgentRunStatus.Succeeded or AgentRunStatus.Failed or AgentRunStatus.Cancelled)
         {
             return Status == terminalStatus
                 ? RunTransitionResult.AlreadyApplied
                 : throw new AgentRunRuleViolationException("A terminal run cannot change its outcome.");
         }
         if (Status != AgentRunStatus.Running
-            || terminalStatus is not (AgentRunStatus.Succeeded or AgentRunStatus.Failed))
+            || terminalStatus is not (AgentRunStatus.Succeeded or AgentRunStatus.Failed
+                or AgentRunStatus.Cancelled))
             throw new AgentRunRuleViolationException("Only a Running run can complete.");
         if (terminalStatus == AgentRunStatus.Succeeded
             && (_steps.Count == 0 || _steps.Any(step => step.Status != RunStepStatus.Succeeded)))
@@ -318,10 +328,11 @@ public sealed class AgentRun
         var normalizedError = OptionalBounded(error, ErrorMaxLength, nameof(error));
         if (terminalStatus == AgentRunStatus.Succeeded && normalizedError is not null)
             throw new AgentRunRuleViolationException("A successful run cannot contain an error.");
-        if (terminalStatus == AgentRunStatus.Failed && normalizedError is null)
-            throw new AgentRunRuleViolationException("A failed run requires an error reason.");
+        if (terminalStatus is AgentRunStatus.Failed or AgentRunStatus.Cancelled
+            && normalizedError is null)
+            throw new AgentRunRuleViolationException("A failed or cancelled run requires an error reason.");
         var timestamp = RequireAtOrAfter(now, LatestAppliedAt(), nameof(now));
-        if (terminalStatus == AgentRunStatus.Failed)
+        if (terminalStatus is AgentRunStatus.Failed or AgentRunStatus.Cancelled)
         {
             var activeStep = _steps.SingleOrDefault(step => step.Status == RunStepStatus.Running);
             activeStep?.Apply(activeStep.Name, RunStepStatus.Failed, normalizedError, timestamp);
@@ -422,7 +433,10 @@ public sealed record AgentSnapshot(
     int? MaxInputTokens = null,
     int? MaxOutputTokens = null,
     decimal? MaxEstimatedCostUsd = null,
-    int MaxAttempts = 1);
+    int MaxAttempts = 1,
+    string RuntimeType = "NativeOpenAI",
+    Guid? RuntimeConnectionId = null,
+    string? SystemInstructionMode = null);
 
 public sealed class AiProviderAttempt
 {

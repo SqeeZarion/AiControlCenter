@@ -60,6 +60,8 @@ describe('AgentApiService', () => {
         description: null,
         status: 'Active',
         executionType: 'Test',
+        runtimeType: 'NativeOpenAI',
+        runtimeConnectionId: null,
       }),
     );
     const createRequest = http.expectOne('/api/control-plane/v1/agents');

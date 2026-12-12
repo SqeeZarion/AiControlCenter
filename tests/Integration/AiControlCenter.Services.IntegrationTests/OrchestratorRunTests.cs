@@ -9,6 +9,7 @@ using System.Text.Json.Serialization;
 using AiControlCenter.Contracts.V1;
 using AiControlCenter.Grpc.Contracts.V1;
 using AiControlCenter.Orchestrator.Api;
+using AiControlCenter.Orchestrator.Api.Grpc;
 using AiControlCenter.Orchestrator.Application;
 using AiControlCenter.Orchestrator.Domain;
 using AiControlCenter.Orchestrator.Infrastructure.Persistence;
@@ -97,6 +98,83 @@ public sealed class OrchestratorRunTests : IAsyncLifetime
         if (harness is not null) await harness.Stop();
         if (probeProvider is not null) await probeProvider.DisposeAsync();
         await Task.WhenAll(postgres.DisposeAsync().AsTask(), rabbit.DisposeAsync().AsTask());
+    }
+
+    [Theory]
+    [InlineData("N8n")]
+    [InlineData("OpenClaw")]
+    public async Task HttpCancelRejectsUnsupportedRuntimeWithCurrentAccessAndPreservesActiveExecution(string runtime)
+    {
+        await ClearAsync();
+        var now = DateTimeOffset.UtcNow;
+        var connectionId = Guid.NewGuid();
+        var messageId = Guid.NewGuid();
+        var run = AgentRun.Create(Guid.NewGuid(), Guid.NewGuid(), OwnerId, "unsupported-cancel",
+            new AgentSnapshot("External agent", "external-agent", null, 1, "Ai", Guid.NewGuid(),
+                "Direction", "direction", 1, "", "[]", "[]", 100, 100, 0, 1, runtime, connectionId),
+            "synthetic cancellation fixture", TestRunOutcome.Succeed, now);
+        run.Begin(messageId, now.AddMilliseconds(1));
+        run.ReportStep(messageId, 1, "AI execution", RunStepStatus.Running, null, now.AddMilliseconds(2));
+        var execution = ExternalExecution.Create(Guid.NewGuid(), run.Id, OwnerId, run.Steps.Single().Id,
+            1, runtime, connectionId, "operation", run.CorrelationId, "unsupported-cancel-key",
+            now.AddMinutes(5), now.AddMilliseconds(3));
+        execution.MarkSubmitted("upstream-" + runtime, now.AddMilliseconds(4));
+        execution.ApplyStatus(ExternalExecutionStatus.Running, null, null, null, now.AddMilliseconds(5));
+        await using (var db = CreateDbContext())
+        {
+            db.AgentRuns.Add(run);
+            db.ExternalExecutions.Add(execution);
+            await db.SaveChangesAsync();
+        }
+
+        // The HTTP host, JWT authentication, application service, cancellation gRPC client and
+        // PostgreSQL are real. Only the Integrations transport boundary is controlled: access is
+        // explicitly current/available, with SupportsCancel=false (not a missing grant/connection).
+        var probe = new AvailableRuntimeWithoutCancelInvoker(OwnerId, connectionId, runtime);
+        await using var cancellationFactory = factory!.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<AgentRuntimeExecution.AgentRuntimeExecutionClient>();
+            services.AddSingleton(new AgentRuntimeExecution.AgentRuntimeExecutionClient(probe));
+            services.RemoveAll<IAgentRuntimeCancellationClient>();
+            services.AddScoped<IAgentRuntimeCancellationClient, AgentRuntimeCancellationClient>();
+        }));
+        using var client = cancellationFactory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            TestJwtTokenFactory.Issue(userId: OwnerId, role: "User"));
+        using var beforeGet = await client.GetAsync($"/v1/runs/{run.Id}");
+        Assert.Equal(HttpStatusCode.OK, beforeGet.StatusCode);
+        var beforeRun = (await beforeGet.Content.ReadFromJsonAsync<AgentRunDto>(WebJson))!;
+        Assert.Equal(AgentRunStatus.Running, beforeRun.Status);
+        Assert.Equal(RunStepStatus.Running.ToString(), beforeRun.Steps.Single().Status.ToString());
+        var snapshotSql = $"""
+            SELECT md5(jsonb_build_object(
+                'run', (SELECT to_jsonb(r) FROM orchestrator.agent_runs r WHERE id = '{run.Id}'),
+                'steps', (SELECT jsonb_agg(to_jsonb(s) ORDER BY sequence) FROM orchestrator.run_steps s WHERE agent_run_id = '{run.Id}'),
+                'executions', (SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM orchestrator.external_executions e WHERE agent_run_id = '{run.Id}')
+            )::text)
+            """;
+        var before = await ScalarAsync<string>(snapshotSql);
+
+        using var response = await client.PostAsJsonAsync($"/v1/runs/{run.Id}/cancel", new { operationId = Guid.NewGuid() });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("External runtime does not support cancellation.", problem.GetProperty("title").GetString());
+        Assert.Equal(1, probe.ValidationCalls); // Proves the request reached the capability boundary.
+        Assert.Equal(0, probe.StopCalls);
+        Assert.Equal(before, await ScalarAsync<string>(snapshotSql));
+        using var afterGet = await client.GetAsync($"/v1/runs/{run.Id}");
+        Assert.Equal(HttpStatusCode.OK, afterGet.StatusCode);
+        var afterRun = (await afterGet.Content.ReadFromJsonAsync<AgentRunDto>(WebJson))!;
+        Assert.Equal(AgentRunStatus.Running, afterRun.Status);
+        Assert.Equal(beforeRun.Revision, afterRun.Revision);
+        Assert.Equal(beforeRun.CompletedAt, afterRun.CompletedAt);
+        await using var persisted = CreateDbContext();
+        var unchanged = await persisted.ExternalExecutions.AsNoTracking().SingleAsync(x => x.Id == execution.Id);
+        Assert.Equal(ExternalExecutionStatus.Running, unchanged.Status);
+        Assert.Equal("upstream-" + runtime, unchanged.ExternalExecutionId);
+        Assert.Null(unchanged.CancellationRequestedAt);
+        Assert.Null(unchanged.CancellationConfirmedAt);
     }
 
     [Fact]
@@ -586,6 +664,31 @@ public sealed class OrchestratorRunTests : IAsyncLifetime
         Assert.Equal(AgentRunStatus.Failed, failed.Status);
     }
 
+    private sealed class AvailableRuntimeWithoutCancelInvoker(Guid owner, Guid connection, string runtime) : CallInvoker
+    {
+        public int ValidationCalls { get; private set; }
+        public int StopCalls { get; private set; }
+
+        public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest, TResponse>(Method<TRequest, TResponse> method,
+            string? host, CallOptions options, TRequest request)
+        {
+            if (request is CancelAgentRuntimeRequest) { StopCalls++; throw new InvalidOperationException("Unsupported stop was dispatched."); }
+            var validation = Assert.IsType<ValidateAgentRuntimeConnectionRequest>(request);
+            Assert.Equal(owner.ToString(), validation.OwnerUserId);
+            Assert.Equal(connection.ToString(), validation.RuntimeConnectionId);
+            Assert.Equal(runtime, validation.RuntimeType);
+            Assert.Equal(WorkerKey, options.Headers!.Single(x => x.Key == "x-worker-api-key").Value);
+            ValidationCalls++;
+            var reply = new ValidateAgentRuntimeConnectionReply { Available = true, SupportsCancel = false, Code = "available" };
+            return new(Task.FromResult((TResponse)(object)reply), Task.FromResult(new Metadata()),
+                () => Status.DefaultSuccess, () => new Metadata(), () => { });
+        }
+        public override TResponse BlockingUnaryCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) => throw new NotSupportedException();
+        public override AsyncServerStreamingCall<TResponse> AsyncServerStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) => throw new NotSupportedException();
+        public override AsyncClientStreamingCall<TRequest, TResponse> AsyncClientStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options) => throw new NotSupportedException();
+        public override AsyncDuplexStreamingCall<TRequest, TResponse> AsyncDuplexStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options) => throw new NotSupportedException();
+    }
+
     private HttpClient CreateClient(string role, Guid? userId = null)
     {
         var client = factory!.CreateClient();
@@ -596,7 +699,7 @@ public sealed class OrchestratorRunTests : IAsyncLifetime
     private async Task ClearAsync()
     {
         await using var connection = new NpgsqlConnection(postgres.GetConnectionString()); await connection.OpenAsync();
-        await using var command = new NpgsqlCommand("TRUNCATE orchestrator.ai_provider_attempts, orchestrator.run_steps, orchestrator.agent_runs, orchestrator.\"OutboxMessage\", orchestrator.\"InboxState\", orchestrator.\"OutboxState\" RESTART IDENTITY", connection); await command.ExecuteNonQueryAsync();
+        await using var command = new NpgsqlCommand("TRUNCATE orchestrator.n8n_callback_receipts, orchestrator.external_executions, orchestrator.ai_provider_attempts, orchestrator.run_steps, orchestrator.agent_runs, orchestrator.\"OutboxMessage\", orchestrator.\"InboxState\", orchestrator.\"OutboxState\" RESTART IDENTITY", connection); await command.ExecuteNonQueryAsync();
     }
     private async Task<T?> ScalarAsync<T>(string sql)
     {

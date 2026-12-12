@@ -53,11 +53,38 @@ public interface IProviderCredentialProtector
     string ProtectOAuthVerifier(string verifier, OAuthVerifierProtectionContext context);
     string UnprotectOAuthVerifier(string protectedVerifier, OAuthVerifierProtectionContext context);
     string Fingerprint(string credential);
+    string ProtectRuntimeSecret(string secret, RuntimeSecretProtectionContext context) =>
+        throw new NotSupportedException("Runtime secret protection is not implemented by this test double.");
+    string UnprotectRuntimeSecret(string protectedSecret, RuntimeSecretProtectionContext context) =>
+        throw new NotSupportedException("Runtime secret protection is not implemented by this test double.");
 }
 public sealed record ProviderCredentialProtectionContext(
     AiProviderKind Provider, Guid OwnerUserId, Guid ConnectionId, int CredentialVersion);
 public sealed record OAuthVerifierProtectionContext(
     AiProviderKind Provider, Guid OwnerUserId, Guid FlowId);
+public sealed record RuntimeSecretProtectionContext(
+    AgentRuntimeKind RuntimeType, Guid OwnerUserId, Guid ConnectionId, int SecretVersion, int? ProfileRevision = null);
+
+public interface IAgentRuntimeConnectionRepository
+{
+    Task<IReadOnlyCollection<AgentRuntimeConnection>> ListAsync(Guid ownerUserId, CancellationToken cancellationToken);
+    Task<AgentRuntimeConnection?> GetAsync(Guid id, Guid ownerUserId, bool tracking, CancellationToken cancellationToken);
+    void Add(AgentRuntimeConnection connection);
+}
+
+public interface IAgentRuntimeAdapter
+{
+    AgentRuntimeKind RuntimeType { get; }
+    Task<AgentRuntimeCapabilities> GetCapabilitiesAsync(AgentRuntimeConnection connection, string? secret,
+        CancellationToken cancellationToken);
+    Task<AgentRuntimeHealth> GetHealthAsync(AgentRuntimeConnection connection, string? secret, CancellationToken cancellationToken);
+    Task<AgentRuntimeStartResult> StartAsync(AgentRuntimeConnection connection, string? secret,
+        AgentRuntimeStartRequest request, CancellationToken cancellationToken);
+    Task<AgentRuntimeStatusResult> GetStatusAsync(AgentRuntimeConnection connection, string? secret,
+        string externalExecutionId, CancellationToken cancellationToken);
+    Task<AgentRuntimeStatusResult> CancelAsync(AgentRuntimeConnection connection, string? secret,
+        string externalExecutionId, string idempotencyKey, CancellationToken cancellationToken);
+}
 public interface IAiProvider
 {
     AiProviderKind Kind { get; }

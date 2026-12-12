@@ -1,6 +1,6 @@
 # Orchestrator
 
-Orchestrator володіє `AgentRun`/`RunStep`, trusted immutable AI snapshot, `AiProviderAttempt`, versioned/hash-verified checkpoint, pause/resume transitions та PostgreSQL transactional outbox. Він перевіряє runnable Agent snapshot через ControlPlane gRPC, резолвить owner-scoped provider routes через authenticated Integrations gRPC, асинхронно ставить Test/AI execution у RabbitMQ і приймає progress Worker через окремо authenticated gRPC.
+Orchestrator володіє `AgentRun`/`RunStep`, trusted immutable AI/runtime snapshot, `AiProviderAttempt`, `ExternalExecution`, versioned/hash-verified checkpoint, pause/resume transitions та PostgreSQL transactional outbox. Він перевіряє runnable Agent snapshot через ControlPlane gRPC, асинхронно ставить Test/AI execution у RabbitMQ і є єдиним компонентом, який застосовує terminal Run state. Зовнішні runtimes не пишуть у базу Orchestrator напряму.
 
 ```mermaid
 flowchart LR
@@ -23,3 +23,5 @@ flowchart LR
 [Agents, Runs і Worker](../../../docs/architecture/agents-runs-worker.md)
 
 [AI providers, attempts і checkpoint/resume](../../../docs/architecture/ai-providers.md)
+
+[Agent Runtime Adapters і ExternalExecution](../../../docs/architecture/agent-runtime-adapters.md)

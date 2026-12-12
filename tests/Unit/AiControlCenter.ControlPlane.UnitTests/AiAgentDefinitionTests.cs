@@ -68,6 +68,55 @@ public sealed class AiAgentDefinitionTests
         Assert.Null(agent.SystemPrompt); Assert.Null(agent.ModelRoutesJson); Assert.Equal(1, agent.MaxAttempts);
     }
 
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("None", null)]
+    [InlineData("AdditionalSystemInstructions", "synthetic additive instructions")]
+    public async Task OpenClawRequiresExplicitInstructionSemanticsAndPreservesThem(string? mode, string? prompt)
+    {
+        var command = Command("[]") with
+        {
+            RuntimeType = AgentRuntimeType.OpenClaw,
+            RuntimeConnectionId = Guid.NewGuid(),
+            SystemPrompt = prompt,
+            SystemInstructionMode = mode,
+            ToolPolicyJson = "[]",
+            MaxAttempts = 1
+        };
+        Assert.True((await new CreateAgentDefinitionCommandValidator().ValidateAsync(command)).IsValid);
+        var agent = AgentDefinition.Create(Guid.NewGuid(), command.DirectionId, command.Name, command.Code, null,
+            command.Status, command.ExecutionType, DateTimeOffset.UtcNow, prompt, "[]", "[]", 100, 100, 1, 1,
+            AgentRuntimeType.OpenClaw, command.RuntimeConnectionId, mode);
+        Assert.Equal(mode, agent.SystemInstructionMode);
+        Assert.Equal(prompt, agent.SystemPrompt);
+    }
+
+    [Theory]
+    [InlineData(null, "implicit replacement", "[]", "[]", 1)]
+    [InlineData("ReplaceSystemPrompt", "replacement", "[]", "[]", 1)]
+    [InlineData("unknown", null, "[]", "[]", 1)]
+    [InlineData("AdditionalSystemInstructions", " ", "[]", "[]", 1)]
+    [InlineData(null, null, "[{\"modelId\":\"unsupported\"}]", "[]", 1)]
+    [InlineData(null, null, "[]", "[\"unsupported\"]", 1)]
+    [InlineData(null, null, "[]", "[]", 2)]
+    public async Task OpenClawRejectsUnsupportedOverridesBeforeRouteNormalization(string? mode, string? prompt,
+        string routes, string tools, int attempts)
+    {
+        var command = Command(routes) with
+        {
+            RuntimeType = AgentRuntimeType.OpenClaw,
+            RuntimeConnectionId = Guid.NewGuid(),
+            SystemPrompt = prompt,
+            SystemInstructionMode = mode,
+            ToolPolicyJson = tools,
+            MaxAttempts = attempts
+        };
+        Assert.False((await new CreateAgentDefinitionCommandValidator().ValidateAsync(command)).IsValid);
+        Assert.Throws<ArgumentException>(() => AgentDefinition.Create(Guid.NewGuid(), command.DirectionId, command.Name,
+            command.Code, null, command.Status, command.ExecutionType, DateTimeOffset.UtcNow, prompt, routes, tools,
+            100, 100, 1, attempts, AgentRuntimeType.OpenClaw, command.RuntimeConnectionId, mode));
+    }
+
     private static CreateAgentDefinitionCommand Command(string routes) => new(Guid.NewGuid(), "AI agent", "ai-agent", null,
         AgentDefinitionStatus.Active, AgentExecutionType.Ai, "prompt", routes, "[\"system.utc-time\"]", 1000, 500, 1m, 3);
 }

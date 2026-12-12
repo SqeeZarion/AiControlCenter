@@ -4,7 +4,9 @@ import { finalize, firstValueFrom, Subscription } from 'rxjs';
 import { RealtimeService } from '../../core/realtime/realtime.service';
 import { directionErrorMessage } from '../directions/direction-error';
 import { RunApiService } from './run-api.service';
-import { AgentRunDto, AiProviderAttemptDto } from './run.models';
+import { AgentRunDto, AiProviderAttemptDto, ExternalExecutionDto } from './run.models';
+import { RuntimeApiService } from '../runtimes/runtime-api.service';
+import { AgentRuntimeCatalogDto } from '../runtimes/runtime.models';
 import { formatUkrainianDate, runStatusLabel, shouldRefreshRun } from './run-presenter';
 
 @Component({
@@ -17,6 +19,7 @@ export class RunDetailComponent implements OnInit, OnDestroy {
   private readonly api = inject(RunApiService);
   private readonly route = inject(ActivatedRoute);
   private readonly realtime = inject(RealtimeService);
+  private readonly runtimesApi = inject(RuntimeApiService);
   private readonly runId = this.route.snapshot.paramMap.get('id') ?? '';
   private readonly requests = new Subscription();
   private lastReconnectGeneration = this.realtime.reconnectGeneration();
@@ -29,10 +32,13 @@ export class RunDetailComponent implements OnInit, OnDestroy {
   readonly run = signal<AgentRunDto | null>(null);
   readonly loading = signal(true);
   readonly error = signal('');
+  readonly externalExecutions = signal<ExternalExecutionDto[]>([]);
   readonly preflightChecking = signal(false);
   readonly resumeReady = signal(false);
   readonly resumeBlockCode = signal<string | null>(null);
   readonly resumePending = signal(false);
+  readonly cancellationPending = signal<string | null>(null);
+  readonly runtimeCatalog = signal<AgentRuntimeCatalogDto[]>([]);
   readonly statusLabel = runStatusLabel;
   readonly formatDate = formatUkrainianDate;
   readonly generationDispatchedLabel = (value: string | null): string =>
@@ -98,6 +104,30 @@ export class RunDetailComponent implements OnInit, OnDestroy {
     }
   }
 
+  canCancel(execution: ExternalExecutionDto): boolean {
+    const item = this.run();
+    if (!item || item.status !== 'Running' || !execution.externalExecutionId) return false;
+    if (['Succeeded', 'Failed', 'Cancelled', 'TimedOut', 'Ambiguous'].includes(execution.status))
+      return false;
+    return (
+      this.runtimeCatalog().find((runtime) => runtime.runtimeType === execution.runtimeType)
+        ?.capabilities.supportsCancel === true
+    );
+  }
+
+  async cancelExecution(execution: ExternalExecutionDto): Promise<void> {
+    if (!this.canCancel(execution) || this.cancellationPending() !== null) return;
+    this.cancellationPending.set(execution.id);
+    try {
+      await firstValueFrom(this.api.cancel(this.runId, crypto.randomUUID()));
+      this.load(false);
+    } catch (error) {
+      this.error.set(directionErrorMessage(error));
+    } finally {
+      this.cancellationPending.set(null);
+    }
+  }
+
   constructor() {
     effect(() => {
       const event = this.realtime.latestRunEvent();
@@ -118,6 +148,15 @@ export class RunDetailComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.load(true);
+    const request = this.runtimesApi.catalog().subscribe({
+      next: (catalog) => {
+        if (!this.destroyed) this.runtimeCatalog.set(catalog);
+      },
+      error: () => {
+        if (!this.destroyed) this.runtimeCatalog.set([]);
+      },
+    });
+    this.requests.add(request);
   }
   ngOnDestroy(): void {
     this.destroyed = true;
@@ -147,6 +186,8 @@ export class RunDetailComponent implements OnInit, OnDestroy {
           );
           this.error.set('');
           this.run.set(response);
+          if (response.runtimeType !== 'NativeOpenAI') this.loadExternalExecutions();
+          else this.externalExecutions.set([]);
           this.checkProviderPreflight(response);
         },
         error: (error) => {
@@ -154,6 +195,19 @@ export class RunDetailComponent implements OnInit, OnDestroy {
             this.error.set(directionErrorMessage(error));
         },
       });
+    this.requests.add(request);
+  }
+
+  private loadExternalExecutions(): void {
+    const request = this.api.getExternalExecutions(this.runId).subscribe({
+      next: (items) => {
+        if (!this.destroyed) this.externalExecutions.set(items);
+      },
+      error: () => {
+        if (!this.destroyed)
+          this.error.set('Не вдалося завантажити стан зовнішнього runtime execution.');
+      },
+    });
     this.requests.add(request);
   }
 

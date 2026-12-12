@@ -1,0 +1,90 @@
+{
+  "id": "AiCCN8nWebhookV1",
+  "name": "AiControlCenter deterministic runtime webhook v1",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aicontrolcenter-agent-v1",
+        "authentication": "jwtAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "6b78ea3b-4d5d-4eb9-827a-7650e631c302",
+      "name": "AiControlCenter Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [0, 0],
+      "webhookId": "a8b7f947-8808-471f-96e8-976139da92bc",
+      "credentials": {
+        "jwtAuth": {
+          "id": "AiCCN8nJwtV1",
+          "name": "AiControlCenter runtime webhook JWT v1"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body ?? {};\nconst expected = 'aicontrolcenter.n8n-webhook.v1';\nconst now = new Date().toISOString();\nconst executionId = String($execution.id);\nconst requiredStrings = ['correlationId', 'idempotencyKey', 'runtimeConnectionReference'];\nconst valid = body.contractVersion === expected && requiredStrings.every((name) => typeof body[name] === 'string' && body[name].length > 0);\nif (!valid) {\n  return [{ json: { httpStatus: 422, response: { contractVersion: expected, executionId, status: 'failed', errorCode: 'contract_version_unsupported', error: 'The n8n runtime request contract is missing or incompatible.', workflowVersion: '1.0.0', completedAt: now } } }];\n}\nreturn [{ json: { httpStatus: 200, response: { contractVersion: expected, correlationId: body.correlationId, idempotencyKey: body.idempotencyKey, runtimeConnectionReference: body.runtimeConnectionReference, executionId, status: 'succeeded', output: `n8n deterministic execution ${executionId} completed`, workflowVersion: '1.0.0', completedAt: now } } }];"
+      },
+      "id": "d82f36d2-13a9-4d61-8bd4-5ca7a2bd21ac",
+      "name": "Validate contract and create deterministic result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [260, 0]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.response }}",
+        "options": {
+          "responseCode": "={{ $json.httpStatus }}"
+        }
+      },
+      "id": "42b0c18a-874b-432a-b465-46c676a65c45",
+      "name": "Return terminal result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [540, 0]
+    }
+  ],
+  "connections": {
+    "AiControlCenter Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate contract and create deterministic result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate contract and create deterministic result": {
+      "main": [
+        [
+          {
+            "node": "Return terminal result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "timezone": "Europe/Kyiv"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

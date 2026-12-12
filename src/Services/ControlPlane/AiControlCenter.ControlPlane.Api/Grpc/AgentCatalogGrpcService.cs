@@ -31,12 +31,15 @@ public sealed class AgentCatalogGrpcService(AgentDefinitionApplicationService ag
                 DirectionCode = agent.DirectionCode,
                 DirectionVersion = agent.DirectionVersion,
                 SystemPrompt = agent.SystemPrompt ?? string.Empty,
+                SystemInstructionMode = agent.SystemInstructionMode ?? string.Empty,
                 ModelRoutesJson = agent.ModelRoutesJson ?? string.Empty,
                 ToolPolicyJson = agent.ToolPolicyJson ?? string.Empty,
                 MaxInputTokens = agent.MaxInputTokens ?? 0,
                 MaxOutputTokens = agent.MaxOutputTokens ?? 0,
                 MaxEstimatedCostUsd = agent.MaxEstimatedCostUsd?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
                 MaxAttempts = agent.MaxAttempts,
+                RuntimeType = agent.RuntimeType.ToString(),
+                RuntimeConnectionId = agent.RuntimeConnectionId?.ToString() ?? string.Empty,
             };
         }
         catch (AgentNotRunnableException)

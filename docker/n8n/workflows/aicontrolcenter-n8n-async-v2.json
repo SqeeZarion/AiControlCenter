@@ -1,0 +1,158 @@
+{
+  "id": "AiCCN8nAsyncV2",
+  "name": "AiControlCenter deterministic asynchronous runtime v2",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aicontrolcenter-agent-async-v2",
+        "authentication": "jwtAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "async-webhook",
+      "name": "Authenticated submission",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [0, 0],
+      "webhookId": "aicc-async-v2",
+      "credentials": {
+        "jwtAuth": {
+          "id": "AiCCN8nAsyncJwtV2",
+          "name": "AiControlCenter async webhook JWT v2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body;\nif (b?.contractVersion !== 'aicontrolcenter.n8n-async.v2' || !b.callbackCorrelationId || !b.executionId || !b.connectionId || !b.callbackUrl || typeof b.callbackKeyReference !== 'string' || !Number.isInteger(b.callbackKeyVersion) || b.callbackKeyVersion <= 0) throw new Error('async_contract_rejected');\nreturn [{json: {request: b, acceptance: {contractVersion:b.contractVersion, callbackCorrelationId:b.callbackCorrelationId, executionId:b.executionId, connectionId:b.connectionId, callbackKeyReference:b.callbackKeyReference, callbackKeyVersion:b.callbackKeyVersion, upstreamExecutionId:String($execution.id), status:'accepted'}}}];"
+      },
+      "id": "async-validate",
+      "name": "Validate asynchronous contract",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.acceptance }}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "async-accept",
+      "name": "Accept without completing Run",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst b = $json.request;\nlet ring;\ntry { ring = JSON.parse($env.AICC_N8N_CALLBACK_KEYS_JSON ?? '{}'); } catch { throw new Error('callback_key_configuration_invalid'); }\nconst versions = ring && Object.prototype.hasOwnProperty.call(ring, b.callbackKeyReference) ? ring[b.callbackKeyReference] : null;\nconst selected = versions && Object.prototype.hasOwnProperty.call(versions, String(b.callbackKeyVersion)) ? versions[String(b.callbackKeyVersion)] : null;\n// Same explicit normalization as N8nCallbackKeyRing; never use JavaScript trim().\nif (typeof selected !== 'string' || Buffer.byteLength(selected, 'utf8') > 4096) throw new Error('callback_key_unavailable');\nconst edge = c => (c >= 0x0009 && c <= 0x000D) || c === 0x0020 || c === 0x0085 || c === 0x00A0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200A) || c === 0x2028 || c === 0x2029 || c === 0x202F || c === 0x205F || c === 0x3000;\nlet start = selected.charCodeAt(0) === 0xFEFF ? 1 : 0, end = selected.length;\nwhile (start < end && edge(selected.charCodeAt(start))) start++;\nwhile (end > start && edge(selected.charCodeAt(end - 1))) end--;\nconst key = Buffer.from(selected.slice(start, end), 'utf8');\nif (key.length < 32 || key.length > 4096) throw new Error('callback_key_unavailable');\nconst payload = JSON.stringify({contractVersion:b.contractVersion,callbackCorrelationId:b.callbackCorrelationId,executionId:b.executionId,connectionId:b.connectionId,eventId:`n8n:${$execution.id}:completed`,upstreamExecutionId:String($execution.id),status:'succeeded',output:`n8n async deterministic execution ${$execution.id} completed`});\nconst timestamp = String(Math.floor(Date.now()/1000));\nconst signature = crypto.createHmac('sha256', key).update(timestamp + '.').update(payload, 'utf8').digest('hex');\nreturn [{json:{url:b.callbackUrl,payload,timestamp,signature}}];"
+      },
+      "id": "async-result",
+      "name": "Create and sign deterministic result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-AiCC-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-AiCC-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.payload }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "id": "async-callback",
+      "name": "Deliver signed callback",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [960, 0]
+    }
+  ],
+  "connections": {
+    "Authenticated submission": {
+      "main": [
+        [
+          {
+            "node": "Validate asynchronous contract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate asynchronous contract": {
+      "main": [
+        [
+          {
+            "node": "Accept without completing Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accept without completing Run": {
+      "main": [
+        [
+          {
+            "node": "Create and sign deterministic result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create and sign deterministic result": {
+      "main": [
+        [
+          {
+            "node": "Deliver signed callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "timezone": "Europe/Kyiv"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

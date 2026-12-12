@@ -42,6 +42,45 @@
         >
       </div>
       @if (form.controls.executionType.value === 'Ai') {
+        <fieldset>
+          <legend>Runtime виконання</legend>
+          <div class="form-row">
+            <label
+              >Runtime<select formControlName="runtimeType">
+                <option value="NativeOpenAI">Native Worker</option>
+                <option value="Hermes" [disabled]="!runtimeSelectable('Hermes')">Hermes</option>
+                <option value="OpenClaw" [disabled]="!runtimeSelectable('OpenClaw')">
+                  OpenClaw (Unsupported)
+                </option>
+                <option value="N8n" [disabled]="!runtimeSelectable('N8n')">n8n</option>
+              </select></label
+            >
+            @if (form.controls.runtimeType.value !== 'NativeOpenAI') {
+              <label
+                >Runtime connection<select formControlName="runtimeConnectionId">
+                  <option value="">Оберіть connection</option>
+                  @for (connection of runtimeConnections(); track connection.id) {
+                    @if (connection.runtimeType === form.controls.runtimeType.value) {
+                      <option [value]="connection.id" [disabled]="connection.status !== 'Healthy'">
+                        {{ connection.displayName }} · {{ connection.status }}
+                      </option>
+                    }
+                  }
+                </select></label
+              >
+            }
+          </div>
+          @if (form.controls.runtimeType.value === 'NativeOpenAI') {
+            <p class="state">
+              Native Worker використовує поточний provider routing, receipts і checkpoints.
+            </p>
+          } @else {
+            <p class="state">
+              Delegated runtime виконується через owner-scoped connection; неперевірений capability
+              contract буде заблоковано fail-closed.
+            </p>
+          }
+        </fieldset>
         <label
           >System prompt<textarea
             formControlName="systemPrompt"

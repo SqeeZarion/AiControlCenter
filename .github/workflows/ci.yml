@@ -35,6 +35,12 @@ jobs:
       - name: Build backend
         run: dotnet build ./AiControlCenter.sln --configuration Release --no-restore
 
+      # Image acquisition is a CI prerequisite, not part of the bounded WSS/runtime operation.
+      - name: Pull OpenClaw integration transport images
+        run: |
+          docker pull ghcr.io/openclaw/openclaw@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b
+          docker pull mcr.microsoft.com/dotnet/aspnet:10.0-alpine
+
       - name: Test backend
         run: dotnet test ./AiControlCenter.sln --configuration Release --no-build
 

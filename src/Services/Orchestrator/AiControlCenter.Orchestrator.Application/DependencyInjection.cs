@@ -10,6 +10,7 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
         services.AddValidatorsFromAssemblyContaining<AgentRunApplicationService>();
         services.AddScoped<AgentRunApplicationService>();
+        services.AddScoped<ExternalExecutionApplicationService>();
         return services;
     }
 }

@@ -23,6 +23,385 @@ namespace AiControlCenter.Integrations.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.AgentRuntimeConnection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ConfigurationJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("configuration_json");
+
+                    b.Property<int>("ConfigurationRevision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("configuration_revision");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("display_name");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasColumnName("endpoint");
+
+                    b.Property<int?>("GatewayHealthCredentialVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("gateway_health_credential_version");
+
+                    b.Property<int?>("GatewayHealthProfileRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("gateway_health_profile_revision");
+
+                    b.Property<DateTimeOffset?>("LastHealthCheckAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_health_check_at");
+
+                    b.Property<string>("LastSafeError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("last_safe_error");
+
+                    b.Property<string>("LastSafeErrorCode")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("last_safe_error_code");
+
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<string>("ProtectedSecret")
+                        .HasMaxLength(16384)
+                        .HasColumnType("character varying(16384)")
+                        .HasColumnName("protected_secret");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<string>("RuntimeType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("runtime_type");
+
+                    b.Property<string>("SecretFingerprint")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("secret_fingerprint");
+
+                    b.Property<int>("SecretVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("secret_version");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerUserId", "Status");
+
+                    b.HasIndex("OwnerUserId", "RuntimeType", "DisplayName")
+                        .IsUnique();
+
+                    b.ToTable("agent_runtime_connections", "integrations");
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.HermesExecutionGrant", b =>
+                {
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<Guid>("RuntimeConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("runtime_connection_id");
+
+                    b.Property<DateTimeOffset>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("approved_at");
+
+                    b.Property<string>("ConfigurationHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("configuration_hash");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.HasKey("OwnerUserId", "RuntimeConnectionId");
+
+                    b.HasIndex("RuntimeConnectionId");
+
+                    b.ToTable("hermes_execution_grants", "integrations");
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.N8nDispatchAdmission", b =>
+                {
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<Guid>("RuntimeConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("runtime_connection_id");
+
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)")
+                        .HasColumnName("idempotency_key");
+
+                    b.Property<Guid>("ClaimToken")
+                        .HasColumnType("uuid")
+                        .HasColumnName("claim_token");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("request_hash");
+
+                    b.Property<string>("ResultJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("result_json");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("status");
+
+                    b.HasKey("OwnerUserId", "RuntimeConnectionId", "IdempotencyKey");
+
+                    b.HasIndex("RuntimeConnectionId");
+
+                    b.ToTable("n8n_dispatch_admissions", "integrations", t =>
+                        {
+                            t.HasCheckConstraint("ck_n8n_admission_status", "status IN ('OutcomeUnknown', 'Completed', 'Ambiguous')");
+                        });
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.N8nExecutionGrant", b =>
+                {
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<Guid>("RuntimeConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("runtime_connection_id");
+
+                    b.Property<DateTimeOffset>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("approved_at");
+
+                    b.Property<string>("ConfigurationHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("configuration_hash");
+
+                    b.Property<string>("PublishedVersionId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("published_version_id");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<string>("WorkflowHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("workflow_hash");
+
+                    b.HasKey("OwnerUserId", "RuntimeConnectionId");
+
+                    b.HasIndex("RuntimeConnectionId");
+
+                    b.ToTable("n8n_execution_grants", "integrations");
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.OpenClawDeviceCredential", b =>
+                {
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RuntimeConnectionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("CredentialVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EndpointHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int?>("ProfileRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ProtectedMaterial")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("OwnerUserId", "RuntimeConnectionId", "CredentialVersion");
+
+                    b.HasIndex("RuntimeConnectionId");
+
+                    b.ToTable("openclaw_device_credentials", "integrations");
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.OpenClawExecutionBinding", b =>
+                {
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RuntimeConnectionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ExecutionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClaimToken")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("CredentialVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("EndpointHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("ReceiptTurnId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ResultJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UpstreamRunId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.HasKey("OwnerUserId", "RuntimeConnectionId", "ExecutionId");
+
+                    b.HasIndex("RuntimeConnectionId");
+
+                    b.HasIndex("OwnerUserId", "RuntimeConnectionId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("OwnerUserId", "RuntimeConnectionId", "UpstreamRunId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_openclaw_execution_bindings_OwnerUserId_RuntimeConnectionI~1");
+
+                    b.ToTable("openclaw_execution_bindings", "integrations");
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.OpenClawExecutionGrant", b =>
+                {
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<Guid>("RuntimeConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("runtime_connection_id");
+
+                    b.Property<DateTimeOffset>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("approved_at");
+
+                    b.Property<string>("ConfigurationHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("configuration_hash");
+
+                    b.Property<int>("CredentialVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("credential_version");
+
+                    b.Property<int>("ProfileRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("profile_revision");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.HasKey("OwnerUserId", "RuntimeConnectionId");
+
+                    b.HasIndex("RuntimeConnectionId");
+
+                    b.ToTable("openclaw_execution_grants", "integrations");
+                });
+
             modelBuilder.Entity("AiControlCenter.Integrations.Domain.ProviderConnection", b =>
                 {
                     b.Property<Guid>("Id")
@@ -74,13 +453,13 @@ namespace AiControlCenter.Integrations.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(256)")
                         .HasColumnName("last_safe_error");
 
-                    b.Property<DateTimeOffset?>("LastSyncedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("last_synced_at");
-
                     b.Property<DateTimeOffset?>("LastSuccessfulValidationAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_successful_validation_at");
+
+                    b.Property<DateTimeOffset?>("LastSyncedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_synced_at");
 
                     b.Property<DateTimeOffset?>("LastValidatedAt")
                         .HasColumnType("timestamp with time zone")
@@ -297,6 +676,60 @@ namespace AiControlCenter.Integrations.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ux_provider_oauth_states_hash");
 
                     b.ToTable("provider_oauth_states", "integrations");
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.HermesExecutionGrant", b =>
+                {
+                    b.HasOne("AiControlCenter.Integrations.Domain.AgentRuntimeConnection", null)
+                        .WithMany()
+                        .HasForeignKey("RuntimeConnectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.N8nDispatchAdmission", b =>
+                {
+                    b.HasOne("AiControlCenter.Integrations.Domain.AgentRuntimeConnection", null)
+                        .WithMany()
+                        .HasForeignKey("RuntimeConnectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.N8nExecutionGrant", b =>
+                {
+                    b.HasOne("AiControlCenter.Integrations.Domain.AgentRuntimeConnection", null)
+                        .WithMany()
+                        .HasForeignKey("RuntimeConnectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.OpenClawDeviceCredential", b =>
+                {
+                    b.HasOne("AiControlCenter.Integrations.Domain.AgentRuntimeConnection", null)
+                        .WithMany()
+                        .HasForeignKey("RuntimeConnectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.OpenClawExecutionBinding", b =>
+                {
+                    b.HasOne("AiControlCenter.Integrations.Domain.AgentRuntimeConnection", null)
+                        .WithMany()
+                        .HasForeignKey("RuntimeConnectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AiControlCenter.Integrations.Domain.OpenClawExecutionGrant", b =>
+                {
+                    b.HasOne("AiControlCenter.Integrations.Domain.AgentRuntimeConnection", null)
+                        .WithMany()
+                        .HasForeignKey("RuntimeConnectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

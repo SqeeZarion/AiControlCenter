@@ -121,6 +121,7 @@ public sealed class WorkerRabbitMqTransportTests : IAsyncLifetime
     private static async Task<WebApplication> StartGrpcHostAsync(ProgressProbe probe)
     {
         var builder = WebApplication.CreateBuilder();
+        builder.Configuration.Sources.Clear(); // Only the explicit ephemeral HTTP/2 listener belongs to this fixture.
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen =>
             listen.Protocols = HttpProtocols.Http2));
         builder.Services.AddGrpc();

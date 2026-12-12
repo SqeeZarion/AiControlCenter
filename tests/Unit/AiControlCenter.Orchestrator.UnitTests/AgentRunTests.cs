@@ -6,6 +6,24 @@ public sealed class AgentRunTests
 {
 
     [Fact]
+    public void ExplicitOpenClawInstructionConsentIsPartOfImmutableRunSnapshot()
+    {
+        var snapshot = Snapshot() with
+        {
+            ExecutionType = "Ai",
+            RuntimeType = "OpenClaw",
+            RuntimeConnectionId = Guid.NewGuid(),
+            SystemPrompt = "synthetic additive instructions",
+            SystemInstructionMode = "AdditionalSystemInstructions"
+        };
+        var run = AgentRun.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "correlation", snapshot,
+            "synthetic user input", TestRunOutcome.Succeed, Now);
+        Assert.Equal(snapshot.SystemInstructionMode, run.SystemInstructionMode);
+        Assert.Equal(snapshot.SystemPrompt, run.SystemPrompt);
+        Assert.Equal(snapshot.RuntimeConnectionId, run.RuntimeConnectionId);
+    }
+
+    [Fact]
     public void PausingRunPausesItsActiveStepAndResumeCanRestartIt()
     {
         var run = Create();
@@ -149,6 +167,23 @@ public sealed class AgentRunTests
         Assert.Equal(RunStepStatus.Failed, step.Status);
         Assert.Equal("SessionCreate failed before generation dispatch.", step.Log);
         Assert.Equal(Now.AddSeconds(3), step.CompletedAt);
+    }
+
+    [Fact]
+    public void ConfirmedCancellationTerminatesRunAndActiveStep()
+    {
+        var run = Create();
+        run.Begin(MessageId, Now.AddSeconds(1));
+        run.ReportStep(MessageId, 1, "External execution", RunStepStatus.Running,
+            null, Now.AddSeconds(2));
+
+        var result = run.Complete(MessageId, AgentRunStatus.Cancelled, null,
+            "External runtime execution was cancelled.", Now.AddSeconds(3));
+
+        Assert.Equal(RunTransitionResult.Applied, result);
+        Assert.Equal(AgentRunStatus.Cancelled, run.Status);
+        Assert.Equal(RunStepStatus.Failed, Assert.Single(run.Steps).Status);
+        Assert.Equal(Now.AddSeconds(3), run.CompletedAt);
     }
 
     [Fact]

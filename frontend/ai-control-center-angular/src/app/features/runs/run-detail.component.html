@@ -44,6 +44,9 @@
       @if (item.result) {
         <p class="notice success">{{ item.result }}</p>
       }
+      <p class="state">
+        Runtime: {{ item.runtimeType === 'NativeOpenAI' ? 'Native Worker' : item.runtimeType }}
+      </p>
       @if (item.error) {
         <p class="notice error">{{ item.error }}</p>
       }
@@ -136,6 +139,61 @@
                 attempt.providerRequestId ||
                 attempt.finishStatus
             }}</small>
+          </li>
+        }
+      </ol>
+    }
+    @if (externalExecutions().length > 0) {
+      <h3 class="section-title">External runtime executions</h3>
+      <ol class="timeline">
+        @for (execution of externalExecutions(); track execution.id) {
+          <li>
+            <div>
+              <strong>{{ execution.runtimeType }} · {{ execution.operationId }}</strong>
+              <span class="badge" [class.active]="execution.status === 'Succeeded'">{{
+                execution.status
+              }}</span>
+            </div>
+            <p>
+              Dispatch: {{ execution.dispatchState }} · External ID:
+              <code>{{ execution.externalExecutionId || 'not reported' }}</code>
+            </p>
+            <p>
+              Poll attempts: {{ execution.pollAttempts }} · Callback events:
+              {{ execution.callbackSequence }} · Deadline: {{ formatDate(execution.deadlineAt) }}
+            </p>
+            @if (execution.nextPollAt) {
+              <p>Next poll: {{ formatDate(execution.nextPollAt) }}</p>
+            }
+            @if (execution.cancellationRequestedAt) {
+              <p>
+                Cancellation requested: {{ formatDate(execution.cancellationRequestedAt) }}
+                @if (execution.cancellationConfirmedAt) {
+                  · confirmed {{ formatDate(execution.cancellationConfirmedAt) }}
+                }
+              </p>
+            }
+            @if (execution.safeErrorCode) {
+              <p>
+                Safe code: <code>{{ execution.safeErrorCode }}</code>
+                @if (execution.safeError) {
+                  · {{ execution.safeError }}
+                }
+              </p>
+            }
+            @if (execution.result) {
+              <p class="notice success">{{ execution.result }}</p>
+            }
+            @if (canCancel(execution)) {
+              <button
+                type="button"
+                [disabled]="cancellationPending() !== null"
+                (click)="cancelExecution(execution)"
+              >
+                {{ cancellationPending() === execution.id ? 'Скасування…' : 'Скасувати execution' }}
+              </button>
+            }
+            <small>{{ formatDate(execution.updatedAt) }}</small>
           </li>
         }
       </ol>

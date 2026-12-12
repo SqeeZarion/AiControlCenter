@@ -15,6 +15,31 @@ public interface IAgentRunRepository
     Task<AgentRun?> GetForUpdateAsync(Guid id, CancellationToken cancellationToken);
 }
 
+public interface IExternalExecutionRepository
+{
+    void Add(ExternalExecution execution);
+    Task<ExternalExecution?> GetAsync(Guid id, bool tracking, CancellationToken cancellationToken);
+    Task<IReadOnlyCollection<ExternalExecution>> ListByRunAsync(
+        Guid runId,
+        CancellationToken cancellationToken);
+}
+
+public interface IAgentRuntimeCancellationClient
+{
+    Task<bool> SupportsCancellationAsync(
+        Guid ownerUserId,
+        Guid connectionId,
+        string runtimeType,
+        CancellationToken cancellationToken);
+    Task<ExternalRuntimeCancellationResult> CancelAsync(
+        Guid ownerUserId,
+        Guid connectionId,
+        string runtimeType,
+        string externalExecutionId,
+        string idempotencyKey,
+        CancellationToken cancellationToken);
+}
+
 public sealed record AgentRunPage(IReadOnlyCollection<AgentRun> Items, int TotalCount);
 
 public sealed record AgentRunOperationsData(

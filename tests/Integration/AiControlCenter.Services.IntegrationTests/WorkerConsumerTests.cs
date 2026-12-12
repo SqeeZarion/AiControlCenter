@@ -98,6 +98,7 @@ public sealed class WorkerConsumerTests
             }))
             .AddSingleton(new RunProgress.RunProgressClient(invoker))
             .AddSingleton(new AiProviderExecution.AiProviderExecutionClient(invoker))
+            .AddSingleton(new AgentRuntimeExecution.AgentRuntimeExecutionClient(invoker))
             .AddMassTransitTestHarness(configurator => configurator.AddConsumer<AiAgentRunConsumer>())
             .BuildServiceProvider(true);
         var harness = provider.GetRequiredService<ITestHarness>();
@@ -232,6 +233,7 @@ public sealed class WorkerConsumerTests
             }))
             .AddSingleton(new RunProgress.RunProgressClient(invoker))
             .AddSingleton(new AiProviderExecution.AiProviderExecutionClient(invoker))
+            .AddSingleton(new AgentRuntimeExecution.AgentRuntimeExecutionClient(invoker))
             .AddMassTransitTestHarness(configurator => configurator.AddConsumer<AiAgentRunConsumer>())
             .BuildServiceProvider(true);
         var harness = provider.GetRequiredService<ITestHarness>();
@@ -275,6 +277,7 @@ public sealed class WorkerConsumerTests
             }))
             .AddSingleton(new RunProgress.RunProgressClient(invoker))
             .AddSingleton(new AiProviderExecution.AiProviderExecutionClient(invoker))
+            .AddSingleton(new AgentRuntimeExecution.AgentRuntimeExecutionClient(invoker))
             .AddMassTransitTestHarness(configurator => configurator.AddConsumer<AiAgentRunConsumer>())
             .BuildServiceProvider(true);
         var harness = provider.GetRequiredService<ITestHarness>();
@@ -321,6 +324,7 @@ public sealed class WorkerConsumerTests
             }))
             .AddSingleton(new RunProgress.RunProgressClient(invoker))
             .AddSingleton(new AiProviderExecution.AiProviderExecutionClient(invoker))
+            .AddSingleton(new AgentRuntimeExecution.AgentRuntimeExecutionClient(invoker))
             .AddMassTransitTestHarness(configurator => configurator.AddConsumer<AiAgentRunConsumer>())
             .BuildServiceProvider(true);
         var harness = provider.GetRequiredService<ITestHarness>();
@@ -372,6 +376,7 @@ public sealed class WorkerConsumerTests
             }))
             .AddSingleton(new RunProgress.RunProgressClient(invoker))
             .AddSingleton(new AiProviderExecution.AiProviderExecutionClient(invoker))
+            .AddSingleton(new AgentRuntimeExecution.AgentRuntimeExecutionClient(invoker))
             .AddMassTransitTestHarness(configurator => configurator.AddConsumer<AiAgentRunConsumer>())
             .BuildServiceProvider(true);
         var harness = provider.GetRequiredService<ITestHarness>();
@@ -398,11 +403,236 @@ public sealed class WorkerConsumerTests
         }
     }
 
+    [Fact]
+    public async Task DelegatedRuntimePollingPreservesExecutionIdAndDoesNotRedispatch()
+    {
+        var invoker = new DelegatedRuntimeCallInvoker();
+        await using var provider = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(TimeProvider.System)
+            .AddSingleton<IOptions<WorkerExecutionOptions>>(Options.Create(new WorkerExecutionOptions
+            {
+                Address = "http://orchestrator.test",
+                ApiKey = WorkerKey,
+                DeadlineSeconds = 10,
+            }))
+            .AddSingleton<IOptions<IntegrationsExecutionOptions>>(Options.Create(new IntegrationsExecutionOptions
+            {
+                Address = "http://integrations.test",
+                ApiKey = WorkerKey,
+                DeadlineSeconds = 10,
+            }))
+            .AddSingleton(new RunProgress.RunProgressClient(invoker))
+            .AddSingleton(new AiProviderExecution.AiProviderExecutionClient(invoker))
+            .AddSingleton(new AgentRuntimeExecution.AgentRuntimeExecutionClient(invoker))
+            .AddMassTransitTestHarness(configurator => configurator.AddConsumer<AiAgentRunConsumer>())
+            .BuildServiceProvider(true);
+        var harness = provider.GetRequiredService<ITestHarness>();
+        await harness.Start();
+        try
+        {
+            var owner = Guid.NewGuid();
+            await harness.Bus.Publish(new ExecuteAiAgentRunV1(
+                Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), owner, "Hermes Agent", "input", "system",
+                "[]", "[]", 100, 100, 0, 1, 0, 0, string.Empty, "correlation",
+                "Hermes", Guid.NewGuid()));
+
+            var completion = await invoker.Completed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(RunCompletionStatus.Succeeded, completion.Status);
+            Assert.Equal(1, invoker.StartCalls);
+            Assert.Equal(2, invoker.StatusRequests.Count);
+            Assert.All(invoker.StatusRequests, request =>
+                Assert.Equal("external-42", request.ExternalExecutionId));
+        }
+        finally
+        {
+            await harness.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task DelegatedRuntimeCancellationCompletesRunAsCancelled()
+    {
+        var invoker = new DelegatedRuntimeCallInvoker("Cancelled");
+        await using var provider = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(TimeProvider.System)
+            .AddSingleton<IOptions<WorkerExecutionOptions>>(Options.Create(new WorkerExecutionOptions
+            {
+                Address = "http://orchestrator.test",
+                ApiKey = WorkerKey,
+                DeadlineSeconds = 10,
+            }))
+            .AddSingleton<IOptions<IntegrationsExecutionOptions>>(Options.Create(new IntegrationsExecutionOptions
+            {
+                Address = "http://integrations.test",
+                ApiKey = WorkerKey,
+                DeadlineSeconds = 10,
+            }))
+            .AddSingleton(new RunProgress.RunProgressClient(invoker))
+            .AddSingleton(new AiProviderExecution.AiProviderExecutionClient(invoker))
+            .AddSingleton(new AgentRuntimeExecution.AgentRuntimeExecutionClient(invoker))
+            .AddMassTransitTestHarness(configurator => configurator.AddConsumer<AiAgentRunConsumer>())
+            .BuildServiceProvider(true);
+        var harness = provider.GetRequiredService<ITestHarness>();
+        await harness.Start();
+        try
+        {
+            await harness.Bus.Publish(new ExecuteAiAgentRunV1(
+                Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Hermes Agent",
+                "input", "system", "[]", "[]", 100, 100, 0, 1, 0, 0,
+                string.Empty, "correlation", "Hermes", Guid.NewGuid()));
+
+            var completion = await invoker.Completed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(RunCompletionStatus.Cancelled, completion.Status);
+            Assert.Equal(1, invoker.StartCalls);
+        }
+        finally
+        {
+            await harness.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task DelegatedRuntimeRedeliveryReconcilesPersistedSuccessWithoutRedispatch()
+    {
+        var invoker = new DelegatedRuntimeCallInvoker(
+            persistedStatus: "Succeeded", persistedResult: "persisted delegated result");
+        await using var provider = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(TimeProvider.System)
+            .AddSingleton<IOptions<WorkerExecutionOptions>>(Options.Create(new WorkerExecutionOptions
+            {
+                Address = "http://orchestrator.test",
+                ApiKey = WorkerKey,
+                DeadlineSeconds = 10,
+            }))
+            .AddSingleton<IOptions<IntegrationsExecutionOptions>>(Options.Create(new IntegrationsExecutionOptions
+            {
+                Address = "http://integrations.test",
+                ApiKey = WorkerKey,
+                DeadlineSeconds = 10,
+            }))
+            .AddSingleton(new RunProgress.RunProgressClient(invoker))
+            .AddSingleton(new AiProviderExecution.AiProviderExecutionClient(invoker))
+            .AddSingleton(new AgentRuntimeExecution.AgentRuntimeExecutionClient(invoker))
+            .AddMassTransitTestHarness(configurator => configurator.AddConsumer<AiAgentRunConsumer>())
+            .BuildServiceProvider(true);
+        var harness = provider.GetRequiredService<ITestHarness>();
+        await harness.Start();
+        try
+        {
+            await harness.Bus.Publish(new ExecuteAiAgentRunV1(
+                Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Hermes Agent",
+                "input", "system", "[]", "[]", 100, 100, 0, 1, 0, 0,
+                string.Empty, "correlation", "Hermes", Guid.NewGuid()));
+
+            var completion = await invoker.Completed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(RunCompletionStatus.Succeeded, completion.Status);
+            Assert.Equal("persisted delegated result", completion.Result);
+            Assert.Equal(0, invoker.StartCalls);
+            Assert.Empty(invoker.StatusRequests);
+        }
+        finally
+        {
+            await harness.Stop();
+        }
+    }
+
     private static ExecuteAiAgentRunV1 Job(Guid runId, Guid owner, string routes,
         string checkpoint, int attemptOffset) => new(
         Guid.NewGuid(), runId, Guid.NewGuid(), owner, "AI Agent", "input", "system",
         routes, "[\"system.utc-time\"]", 100, 100, 1, 2, 0, attemptOffset,
         checkpoint, "correlation");
+
+    private sealed class DelegatedRuntimeCallInvoker(
+        string terminalState = "Succeeded",
+        string? persistedStatus = null,
+        string? persistedResult = null) : CallInvoker
+    {
+        private int startCalls;
+        private int statusCalls;
+        public int StartCalls => Volatile.Read(ref startCalls);
+        public ConcurrentQueue<GetAgentRuntimeStatusRequest> StatusRequests { get; } = new();
+        public TaskCompletionSource<CompleteRunRequest> Completed { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest, TResponse>(
+            Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request)
+        {
+            object response = request switch
+            {
+                StartAgentRuntimeRequest => Start(),
+                GetAgentRuntimeStatusRequest status => Status(status),
+                RegisterExternalExecutionRequest registration => new RunProgressReply
+                {
+                    Accepted = true,
+                    AlreadyApplied = persistedStatus is not null,
+                    Status = "Running",
+                    Revision = 2,
+                    ExternalExecutionStatus = persistedStatus ?? "Requested",
+                    ExternalDispatchState = persistedStatus is null ? "NotStarted" : "TransportAccepted",
+                    ExternalExecutionId = persistedStatus is null ? string.Empty : "external-42",
+                    ExternalDeadlineAt = registration.DeadlineAt,
+                    ExternalResult = persistedResult ?? string.Empty,
+                },
+                _ => Progress(request),
+            };
+            return new AsyncUnaryCall<TResponse>(Task.FromResult((TResponse)response),
+                Task.FromResult(new Metadata()), static () => global::Grpc.Core.Status.DefaultSuccess,
+                static () => [], static () => { });
+        }
+
+        private AgentRuntimeExecutionReply Start()
+        {
+            Interlocked.Increment(ref startCalls);
+            return new AgentRuntimeExecutionReply
+            {
+                State = "Submitted",
+                DispatchEvidence = "TransportAccepted",
+                ExternalExecutionId = "external-42",
+                NextPollAt = DateTimeOffset.UtcNow.AddSeconds(-1).ToString("O"),
+            };
+        }
+
+        private AgentRuntimeExecutionReply Status(GetAgentRuntimeStatusRequest request)
+        {
+            StatusRequests.Enqueue(request);
+            var call = Interlocked.Increment(ref statusCalls);
+            return call == 1
+                ? new AgentRuntimeExecutionReply
+                {
+                    State = "Running",
+                    DispatchEvidence = "TransportAccepted",
+                    NextPollAt = DateTimeOffset.UtcNow.AddSeconds(-1).ToString("O"),
+                }
+                : new AgentRuntimeExecutionReply
+                {
+                    State = terminalState,
+                    DispatchEvidence = "TransportAccepted",
+                    Output = terminalState == "Succeeded" ? "delegated result" : string.Empty,
+                };
+        }
+
+        private RunProgressReply Progress<TRequest>(TRequest request)
+        {
+            if (request is CompleteRunRequest completed) Completed.TrySetResult(completed);
+            return new RunProgressReply { Accepted = true, Status = "Running", Revision = 3 };
+        }
+
+        public override TResponse BlockingUnaryCall<TRequest, TResponse>(Method<TRequest, TResponse> method,
+            string? host, CallOptions options, TRequest request) => throw new NotSupportedException();
+        public override AsyncClientStreamingCall<TRequest, TResponse> AsyncClientStreamingCall<TRequest, TResponse>(
+            Method<TRequest, TResponse> method, string? host, CallOptions options) => throw new NotSupportedException();
+        public override AsyncServerStreamingCall<TResponse> AsyncServerStreamingCall<TRequest, TResponse>(
+            Method<TRequest, TResponse> method, string? host, CallOptions options,
+            TRequest request) => throw new NotSupportedException();
+        public override AsyncDuplexStreamingCall<TRequest, TResponse> AsyncDuplexStreamingCall<TRequest, TResponse>(
+            Method<TRequest, TResponse> method, string? host, CallOptions options) => throw new NotSupportedException();
+    }
 
     private sealed class RecordingCallInvoker : CallInvoker
     {

@@ -33,3 +33,11 @@ public sealed class ResumeAgentRunRequestValidator : AbstractValidator<ResumeAge
     public ResumeAgentRunRequestValidator() =>
         RuleFor(request => request.OperationId).NotNull().NotEqual(Guid.Empty);
 }
+
+public sealed record CancelAgentRunRequest(Guid? OperationId);
+
+public sealed class CancelAgentRunRequestValidator : AbstractValidator<CancelAgentRunRequest>
+{
+    public CancelAgentRunRequestValidator() =>
+        RuleFor(request => request.OperationId).NotNull().NotEqual(Guid.Empty);
+}

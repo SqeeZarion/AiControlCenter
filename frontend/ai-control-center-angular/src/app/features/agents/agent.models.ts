@@ -1,5 +1,6 @@
 export type AgentStatus = 'Active' | 'Inactive';
 export type AgentExecutionType = 'Test' | 'Ai';
+export type AgentRuntimeType = 'NativeOpenAI' | 'Hermes' | 'OpenClaw' | 'N8n';
 
 export interface AgentDefinitionDto {
   id: string;
@@ -21,6 +22,8 @@ export interface AgentDefinitionDto {
   maxOutputTokens?: number | null;
   maxEstimatedCostUsd?: number | null;
   maxAttempts?: number;
+  runtimeType?: AgentRuntimeType;
+  runtimeConnectionId?: string | null;
 }
 
 export interface AgentDefinitionListDto {
@@ -54,6 +57,8 @@ export interface AgentContent {
   maxOutputTokens?: number | null;
   maxEstimatedCostUsd?: number | null;
   maxAttempts?: number;
+  runtimeType: AgentRuntimeType;
+  runtimeConnectionId: string | null;
 }
 
 export type CreateAgentRequest = AgentContent;

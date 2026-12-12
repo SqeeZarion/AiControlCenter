@@ -25,6 +25,45 @@ export interface RunStepDto {
   completedAt: string | null;
 }
 
+export interface ExternalExecutionDto {
+  id: string;
+  runId: string;
+  runStepId: string;
+  stepSequence: number;
+  runtimeType: string;
+  runtimeConnectionId: string | null;
+  operationId: string;
+  correlationId: string;
+  idempotencyKey: string;
+  externalExecutionId: string | null;
+  status: string;
+  dispatchState: string;
+  result: string | null;
+  safeErrorCode: string | null;
+  safeError: string | null;
+  createdAt: string;
+  updatedAt: string;
+  submittedAt: string | null;
+  completedAt: string | null;
+  nextPollAt: string | null;
+  pollAttempts: number;
+  callbackSequence: number;
+  deadlineAt: string;
+  cancellationRequestedAt: string | null;
+  cancellationConfirmedAt: string | null;
+}
+
+export interface ExternalExecutionCancellationDto {
+  runId: string;
+  externalExecutionId: string;
+  status: string;
+  alreadyRequested: boolean;
+  cancellationRequestedAt: string;
+  cancellationConfirmedAt: string | null;
+  safeErrorCode: string | null;
+  safeError: string | null;
+}
+
 export interface AgentRunDto {
   id: string;
   agentId: string;
@@ -38,6 +77,8 @@ export interface AgentRunDto {
   directionCode: string;
   directionVersion: number;
   executionType: string;
+  runtimeType: string;
+  runtimeConnectionId: string | null;
   input: string;
   expectedOutcome: TestRunOutcome;
   status: RunStatus;

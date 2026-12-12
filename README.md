@@ -75,6 +75,10 @@ docker compose down
 
 Перед запуском скопіюйте `.env.example` у `.env` і заповніть локальні значення. Не додавайте `.env`, refresh/access tokens або приватні RSA-ключі до Git.
 
+### Статус Agent Runtime Adapters
+
+Stage 5.1 реалізовано частково. Native Worker залишається production-like шляхом виконання. n8n за замовчуванням заблокований, включно з legacy Healthy connections. Для конкретного owner/connection доступний persisted Admin-допуск після серверної перевірки published JWT workflow проти embedded шаблону; він повторно перевіряється перед dispatch і відкликається через owner-scoped API. `Experimental=true` та `SupportsIdempotency=false` зберігаються: PostgreSQL durable admission захищає шлях через Integrations, але не робить stock webhook exactly-once. Hermes лишається Experimental без execution PoC; OpenClaw — Unsupported. Поточний [runbook контрольованого допуску](docs/architecture/agent-runtime-adapters.md#контрольований-допуск-n8n--22-листопада-2026) і [acceptance evidence](docs/verification/stage-5.1-acceptance.md) відокремлюють ізольовані тести від standard-stack/browser readiness.
+
 ## Навігація за компонентами
 
 - [Building Blocks](src/BuildingBlocks/README.md): [Contracts](src/BuildingBlocks/AiControlCenter.Contracts/README.md), [gRPC Contracts](src/BuildingBlocks/AiControlCenter.Grpc.Contracts/README.md), [Observability](src/BuildingBlocks/AiControlCenter.Observability/README.md), [Security](src/BuildingBlocks/AiControlCenter.Security/README.md).
@@ -106,5 +110,6 @@ docker compose down
 - [Agents, Runs і Worker](docs/architecture/agents-runs-worker.md)
 - [Operations Center і live observability](docs/architecture/operations-center.md)
 - [AI-провайдери, model routing, budgets і tools](docs/architecture/ai-providers.md)
+- [Agent Runtime Adapters і ExternalExecution](docs/architecture/agent-runtime-adapters.md)
 - [ADR: AgentRun delivery та ownership](docs/architecture/adr/0007-agent-run-delivery-and-ownership.md)
 - [ADR: AI provider boundaries, fallback та secrets](docs/architecture/adr/0008-ai-provider-boundaries.md)

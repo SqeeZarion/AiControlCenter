@@ -249,6 +249,71 @@ public sealed class OrchestratorMigrationTests : IAsyncLifetime
             """));
     }
 
+    [Fact]
+    public async Task PopulatedExternalExecutionMigrationPreservesHistoryAndRestrictsRunDeletion()
+    {
+        await using var db = CreateDbContext();
+        var migrator = db.Database.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261113154236_AddExternalExecutionCancellationMarkers");
+        var now = DateTimeOffset.UtcNow;
+        var messageId = Guid.NewGuid();
+        var runtimeConnectionId = Guid.NewGuid();
+        var run = AgentRun.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "retention-test",
+            new AgentSnapshot("Agent", "agent", null, 1, "Ai", Guid.NewGuid(), "Direction",
+                "direction", 1, "System", "[]", "[]", 100, 100, 0, 1,
+                "Hermes", runtimeConnectionId), "input", TestRunOutcome.Succeed, now);
+        run.Begin(messageId, now.AddSeconds(1));
+        run.ReportStep(messageId, 1, "AI execution", RunStepStatus.Running, null,
+            now.AddSeconds(2));
+        // Seed only historical columns: the current EF model includes system_instruction_mode,
+        // which must remain absent until the real upgrade below.
+        Assert.Equal(0, await ScalarAsync<int>("""
+            SELECT count(*)::int FROM information_schema.columns
+            WHERE table_schema='orchestrator' AND table_name='agent_runs'
+              AND column_name='system_instruction_mode'
+            """));
+        var step = run.Steps.Single();
+        await HistoricalOrchestratorRunSeed.InsertAsync(db, run);
+        var historicalRun = await ScalarAsync<string>(
+            $"SELECT to_jsonb(r)::text FROM orchestrator.agent_runs r WHERE id='{run.Id}'");
+        var historicalStep = await ScalarAsync<string>(
+            $"SELECT to_jsonb(s)::text FROM orchestrator.run_steps s WHERE id='{step.Id}'");
+        var execution = ExternalExecution.Create(Guid.NewGuid(), run.Id, run.OwnerUserId,
+            run.Steps.Single().Id, 1, "Hermes", runtimeConnectionId, "operation",
+            "retention-test", "retention-key", now.AddMinutes(5), now.AddSeconds(3));
+        // Seed the historical schema using only columns present at that version. The current
+        // EF model deliberately includes the new nullable callback columns and cannot seed it.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO orchestrator.external_executions
+                (id, agent_run_id, owner_user_id, run_step_id, step_sequence, runtime_type,
+                 runtime_connection_id, operation_id, correlation_id, idempotency_key,
+                 status, dispatch_state, created_at, updated_at, deadline_at, poll_attempts, callback_sequence)
+            VALUES ({execution.Id}, {run.Id}, {run.OwnerUserId}, {execution.RunStepId}, 1, 'Hermes',
+                {runtimeConnectionId}, 'operation', 'retention-test', 'retention-key', 'Requested',
+                'NotStarted', {execution.CreatedAt}, {execution.UpdatedAt}, {execution.DeadlineAt}, 0, 0)
+            """);
+        Assert.Equal(1, await ScalarAsync<int>(
+            $"SELECT count(*)::int FROM orchestrator.external_executions WHERE id='{execution.Id}'"));
+
+        await db.Database.MigrateAsync();
+
+        Assert.Equal(historicalRun, await ScalarAsync<string>(
+            $"SELECT (to_jsonb(r) - 'system_instruction_mode')::text FROM orchestrator.agent_runs r WHERE id='{run.Id}'"));
+        Assert.Equal(historicalStep, await ScalarAsync<string>(
+            $"SELECT to_jsonb(s)::text FROM orchestrator.run_steps s WHERE id='{step.Id}'"));
+        var legacy = await db.ExternalExecutions.AsNoTracking().SingleAsync(x => x.Id == execution.Id);
+        Assert.Null(legacy.CallbackContract);
+        Assert.Null(legacy.CallbackCorrelationId);
+        Assert.Empty(await db.Set<N8nCallbackReceipt>().ToArrayAsync());
+
+        var exception = await Assert.ThrowsAsync<PostgresException>(() =>
+            ExecuteAsync($"DELETE FROM orchestrator.agent_runs WHERE id='{run.Id}'"));
+
+        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, exception.SqlState);
+        Assert.Equal(1, await ScalarAsync<int>(
+            $"SELECT count(*)::int FROM orchestrator.external_executions WHERE id='{execution.Id}'"));
+    }
+
     private OrchestratorDbContext CreateDbContext() => new(
         new DbContextOptionsBuilder<OrchestratorDbContext>()
             .UseNpgsql(

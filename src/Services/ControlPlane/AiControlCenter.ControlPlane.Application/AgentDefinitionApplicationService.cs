@@ -38,7 +38,7 @@ public sealed class AgentDefinitionApplicationService(
     {
         await createValidator.ValidateAndThrowAsync(command, cancellationToken);
         await ValidateModelRoutesAsync(ownerUserId, command.ExecutionType,
-            command.ModelRoutesJson, cancellationToken);
+            command.RuntimeType, command.RuntimeConnectionId, command.ModelRoutesJson, cancellationToken);
         await EnsureDirectionExistsAsync(command.DirectionId, cancellationToken);
         var code = AgentDefinition.NormalizeCode(command.Code);
         await EnsureCodeAvailableAsync(code, null, cancellationToken);
@@ -46,7 +46,8 @@ public sealed class AgentDefinitionApplicationService(
             Guid.NewGuid(), command.DirectionId, command.Name, code, command.Description,
             command.Status, command.ExecutionType, timeProvider.GetUtcNow(), command.SystemPrompt,
             command.ModelRoutesJson, command.ToolPolicyJson, command.MaxInputTokens,
-            command.MaxOutputTokens, command.MaxEstimatedCostUsd, command.MaxAttempts);
+            command.MaxOutputTokens, command.MaxEstimatedCostUsd, command.MaxAttempts,
+            command.RuntimeType, command.RuntimeConnectionId, command.SystemInstructionMode);
         agents.Add(agent);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return ToDto(agent);
@@ -60,7 +61,7 @@ public sealed class AgentDefinitionApplicationService(
     {
         await updateValidator.ValidateAndThrowAsync(command, cancellationToken);
         await ValidateModelRoutesAsync(ownerUserId, command.ExecutionType,
-            command.ModelRoutesJson, cancellationToken);
+            command.RuntimeType, command.RuntimeConnectionId, command.ModelRoutesJson, cancellationToken);
         var agent = await RequireCurrentAsync(id, command.Version, cancellationToken);
         await EnsureDirectionExistsAsync(command.DirectionId, cancellationToken);
         var code = AgentDefinition.NormalizeCode(command.Code);
@@ -68,7 +69,8 @@ public sealed class AgentDefinitionApplicationService(
         agent.Update(command.DirectionId, command.Name, code, command.Description,
             command.Status, command.ExecutionType, timeProvider.GetUtcNow(), command.SystemPrompt,
             command.ModelRoutesJson, command.ToolPolicyJson, command.MaxInputTokens,
-            command.MaxOutputTokens, command.MaxEstimatedCostUsd, command.MaxAttempts);
+            command.MaxOutputTokens, command.MaxEstimatedCostUsd, command.MaxAttempts,
+            command.RuntimeType, command.RuntimeConnectionId, command.SystemInstructionMode);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return ToDto(agent);
     }
@@ -152,6 +154,8 @@ public sealed class AgentDefinitionApplicationService(
     private async Task ValidateModelRoutesAsync(
         Guid ownerUserId,
         AgentExecutionType executionType,
+        AgentRuntimeType runtimeType,
+        Guid? runtimeConnectionId,
         string? modelRoutesJson,
         CancellationToken cancellationToken)
     {
@@ -160,15 +164,22 @@ public sealed class AgentDefinitionApplicationService(
         if (ownerUserId == Guid.Empty)
             throw new AgentModelRouteValidationException(
                 "AgentRouteOwnerMissing", "modelRoutesJson", "Не вдалося визначити власника AI-маршруту.");
-        await modelRouteValidator.ValidateAsync(
-            ownerUserId,
-            modelRoutesJson ?? string.Empty,
-            cancellationToken);
+        if (runtimeType == AgentRuntimeType.NativeOpenAI)
+            await modelRouteValidator.ValidateAsync(ownerUserId, modelRoutesJson ?? string.Empty, cancellationToken);
+        else
+        {
+            if (runtimeConnectionId is null || runtimeConnectionId == Guid.Empty)
+                throw new AgentModelRouteValidationException("AgentRuntimeConnectionMissing",
+                    "runtimeConnectionId", "Оберіть runtime connection.");
+            await modelRouteValidator.ValidateRuntimeAsync(ownerUserId, runtimeType,
+                runtimeConnectionId.Value, cancellationToken);
+        }
     }
 
     private static AgentDefinitionDto ToDto(AgentDefinition agent) => new(
         agent.Id, agent.DirectionId, agent.Name, agent.Code, agent.Description, agent.Status,
         agent.ExecutionType, agent.CreatedAt, agent.UpdatedAt, agent.ArchivedAt, agent.Version,
         agent.SystemPrompt, agent.ModelRoutesJson, agent.ToolPolicyJson, agent.MaxInputTokens,
-        agent.MaxOutputTokens, agent.MaxEstimatedCostUsd, agent.MaxAttempts);
+        agent.MaxOutputTokens, agent.MaxEstimatedCostUsd, agent.MaxAttempts,
+        agent.RuntimeType, agent.RuntimeConnectionId, agent.SystemInstructionMode);
 }
