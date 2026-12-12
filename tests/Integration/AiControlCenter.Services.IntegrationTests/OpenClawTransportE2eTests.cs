@@ -26,7 +26,9 @@ public sealed class OpenClawTransportE2eTests(ITestOutputHelper output)
         var empty = Path.Combine(root, "empty.env"); await File.WriteAllTextAsync(empty, "ISOLATED_TEST_ONLY=1\n");
         var probe = Path.Combine(root, "probe");
         await Run("dotnet", ["publish", Path.Combine(repo, "tests/Fixtures/AiControlCenter.OpenClawTransportProbe"), "-c", "Release", "--no-restore", "--disable-build-servers", "-o", probe], "publish", 120);
-        await Run("docker", ["run", "--rm", "--network", "none", "--entrypoint", "node", "-v", Mount(fixture, "/fixture"), Image, "/fixture/setup.mjs", "prepare"], "prepare", 30);
+        // Pure file generation runs as the test-host user. A container's node UID cannot
+        // write a Linux runner's 0755 temporary directory; image pull is not preparation.
+        await Run("node", [Path.Combine(fixture, "setup.mjs"), "prepare", fixture], "prepare", 30);
         using var settings = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(fixture, "settings.json")));
         var password = settings.RootElement.GetProperty("databasePassword").GetString();
         // Execution client MUST NOT receive the pairing bootstrap token or backend provider credential.
@@ -68,6 +70,7 @@ public sealed class OpenClawTransportE2eTests(ITestOutputHelper output)
                     read_only = true,
                     volumes = new[] { Mount(fixture, "/fixture", true) },
                     networks = new[] { "isolated" },
+                    depends_on = new Dictionary<string, object> { ["init"] = new { condition = "service_completed_successfully" } },
                     healthcheck = new { test = new[] { "CMD", "node", "-e", "fetch('http://127.0.0.1:9000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" }, interval = "2s", timeout = "2s", retries = 30 }
                 },
                 ["gateway"] = new
@@ -87,7 +90,7 @@ public sealed class OpenClawTransportE2eTests(ITestOutputHelper output)
                     entrypoint = new[] { "node", "-e", "setInterval(()=>{},60000)" },
                     healthcheck = new { disable = true },
                     cap_drop = new[] { "ALL" },
-                    volumes = new[] { Mount(fixture, "/fixture"), "client_state:/home/node/.openclaw" },
+                    volumes = new[] { Mount(fixture, "/fixture"), Mount(transportFiles, "/transport-state"), "client_state:/home/node/.openclaw" },
                     networks = new[] { "isolated" },
                     depends_on = new Dictionary<string, object> { ["init"] = new { condition = "service_completed_successfully" } }
                 },
@@ -118,8 +121,11 @@ public sealed class OpenClawTransportE2eTests(ITestOutputHelper output)
             Assert.True(approved.GetProperty("approved").GetBoolean());
             var paired = LastJson(await Run("docker", Args("exec", "-T", "pairing-client", "node", "/fixture/setup.mjs", "export"), "export-paired-material", 40));
             Assert.True(paired.GetProperty("paired").GetBoolean());
-            File.Copy(Path.Combine(fixture, "paired.json"), Path.Combine(transportFiles, "paired.json"));
-            File.Copy(Path.Combine(fixture, "tls-pin.json"), Path.Combine(transportFiles, "tls-pin.json"));
+            // Keep private material under container UID 1000; the Linux test host can have
+            // another UID and must not require world-readable keys or a writable private directory.
+            await Run("docker", Args("exec", "-T", "pairing-client", "node", "-e",
+                "const fs=require('fs');for(const name of ['paired.json','tls-pin.json'])fs.copyFileSync('/fixture/'+name,'/transport-state/'+name)"),
+                "copy-paired-material", 20);
             var result = LastJson(await Run("docker", onboardingOnly
                 ? Args("run", "--no-deps", "transport", "--onboarding-only") : Args("run", "--no-deps", "transport"), "dotnet-transport", 110));
             Assert.Equal("PASS", result.GetProperty("verdict").GetString());
@@ -150,10 +156,19 @@ public sealed class OpenClawTransportE2eTests(ITestOutputHelper output)
             Assert.True(result.GetProperty("additionalNotInUser").GetBoolean());
             Assert.True(result.GetProperty("userInputNotInSystem").GetBoolean());
             Assert.True(result.GetProperty("changedInstructionsRejected").GetBoolean());
-            File.Copy(Path.Combine(transportFiles, "proof.json"), Path.Combine(fixture, "proof.json"));
+            // Canonical proof contains a synthetic device token. Read it in place
+            // under UID 1000's private 0700 directory, never in the shared fixture.
             var interop = LastJson(await Run("docker", Args("exec", "-T", "pairing-client", "node", "/fixture/setup.mjs", "interop"), "pinned-ed25519-interop", 20));
             Assert.True(interop.GetProperty("canonicalMatchesPinnedUpstream").GetBoolean());
             Assert.True(interop.GetProperty("nodeVerifiedDotNetSignature").GetBoolean());
+            Assert.True(interop.GetProperty("proofReadFromPrivateDirectory").GetBoolean());
+            Assert.True(interop.GetProperty("proofAbsentFromPublicFixture").GetBoolean());
+            Assert.Equal(1000, interop.GetProperty("proofReaderUid").GetInt32());
+            var denied = LastJson(await Run("docker", Args("exec", "-T", "--user", "1001:1001", "pairing-client", "node", "-e",
+                "const fs=require('fs');let denied=false;try{fs.readFileSync('/transport-state/proof.json')}catch(e){denied=e.code==='EACCES'};if(!denied)process.exit(1);console.log(JSON.stringify({proofDeniedToOtherUid:true,publicProofAbsent:!fs.existsSync('/fixture/proof.json')}))"),
+                "private-proof-other-uid-denied", 20));
+            Assert.True(denied.GetProperty("proofDeniedToOtherUid").GetBoolean());
+            Assert.True(denied.GetProperty("publicProofAbsent").GetBoolean());
             var count = LastJson(await Run("docker", Args("exec", "-T", "gateway", "node", "/fixture/setup.mjs", "count"), "upstream-run-count", 20));
             Assert.Equal(1, count.GetProperty("count").GetInt32());
             Assert.Equal(result.GetProperty("upstreamRunId").GetString(), count.GetProperty("upstreamRuns")[0].GetString());

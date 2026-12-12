@@ -2,11 +2,8 @@
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { t as GatewayClient } from "/app/dist/client-CV3aBhuW.mjs";
-import { r as loadIdentity } from "/app/dist/device-identity-async-BBs_AIYT.mjs";
-import { n as canonicalV3 } from "/app/dist/device-auth-BT2rF0Jc.mjs";
-const root = "/fixture",
-  phase = process.argv[2];
+const phase = process.argv[2],
+  root = phase === "prepare" ? (process.argv[3] ?? "/fixture") : "/fixture";
 const read = (n) => JSON.parse(fs.readFileSync(root + "/" + n, "utf8"));
 const write = (n, v) =>
   fs.writeFileSync(root + "/" + n, JSON.stringify(v), { mode: 0o600 });
@@ -153,6 +150,9 @@ try {
     }
     console.log(JSON.stringify({ initialized: true }));
   } else if (phase === "enroll" || phase === "export") {
+    const { t: GatewayClient } = await import("/app/dist/client-CV3aBhuW.mjs");
+    const { r: loadIdentity } =
+      await import("/app/dist/device-identity-async-BBs_AIYT.mjs");
     const settings = read("settings.json"),
       pin = read("tls-pin.json").fingerprint;
     let resolve, reject;
@@ -230,8 +230,20 @@ try {
     );
     console.log(JSON.stringify({ approved: true }));
   } else if (phase === "interop") {
+    const { n: canonicalV3 } =
+      await import("/app/dist/device-auth-BT2rF0Jc.mjs");
+    // The canonical proof contains the synthetic device token: never export it
+    // to the shared fixture directory or include it in evidence artifacts.
+    const privateRoot = "/transport-state",
+      privateDirectory = fs.statSync(privateRoot);
+    ensure(
+      privateDirectory.uid === process.getuid() &&
+        (privateDirectory.mode & 0o077) === 0,
+      "proof_directory_not_private",
+    );
+    ensure(!fs.existsSync(root + "/proof.json"), "proof_in_public_fixture");
     const paired = read("paired.json"),
-      proof = read("proof.json");
+      proof = JSON.parse(fs.readFileSync(privateRoot + "/proof.json", "utf8"));
     const expected = canonicalV3({
       deviceId: proof.deviceId,
       clientId: "gateway-client",
@@ -265,6 +277,9 @@ try {
     console.log(
       JSON.stringify({
         canonicalMatchesPinnedUpstream: true,
+        proofReadFromPrivateDirectory: true,
+        proofAbsentFromPublicFixture: true,
+        proofReaderUid: process.getuid(),
         nodeVerifiedDotNetSignature: true,
       }),
     );

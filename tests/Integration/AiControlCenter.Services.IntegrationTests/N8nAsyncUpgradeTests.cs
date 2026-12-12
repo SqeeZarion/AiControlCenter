@@ -75,7 +75,7 @@ public sealed partial class N8nGatewayWorkerE2eTests
         run.ReportStep(messageId, 1, "AI execution", RunStepStatus.Running, null, now.AddSeconds(2));
         run.ReportStep(messageId, 1, "AI execution", RunStepStatus.Succeeded, "Persisted v1 result.", now.AddSeconds(4));
         run.Complete(messageId, AgentRunStatus.Succeeded, reply.Output, null, now.AddSeconds(4));
-        db.AgentRuns.Add(run); await db.SaveChangesAsync();
+        await HistoricalOrchestratorRunSeed.InsertAsync(db, run);
         var executionId = Guid.NewGuid();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO orchestrator.external_executions
@@ -89,7 +89,10 @@ public sealed partial class N8nGatewayWorkerE2eTests
         var before = await V1HistoryAsync(run.Id, executionId, connection.Id);
         Assert.Equal(0, await CountCallbackColumnsAsync());
         await db.Database.MigrateAsync();
-        Assert.Equal("20261126150831_AddN8nAsyncCallbacks", (await db.Database.GetAppliedMigrationsAsync()).Last());
+        var applied = (await db.Database.GetAppliedMigrationsAsync()).ToArray();
+        Assert.Contains("20261126150831_AddN8nAsyncCallbacks", applied);
+        Assert.Equal(db.Database.GetMigrations().Last(), applied.Last());
+        Assert.Null((await db.AgentRuns.AsNoTracking().SingleAsync(x => x.Id == run.Id)).SystemInstructionMode);
         Assert.True(before == await V1HistoryAsync(run.Id, executionId, connection.Id), "V1 history changed; raw rows suppressed.");
         var legacy = await db.ExternalExecutions.AsNoTracking().SingleAsync(x => x.Id == executionId);
         Assert.Null(legacy.CallbackCorrelationId); Assert.Null(legacy.CallbackContract);
@@ -126,7 +129,7 @@ public sealed partial class N8nGatewayWorkerE2eTests
         await using var connection = new NpgsqlConnection(postgres.GetConnectionString()); await connection.OpenAsync();
         await using var query = new NpgsqlCommand("""
             SELECT jsonb_build_object(
-                'run',to_jsonb(r), 'steps',(SELECT jsonb_agg(to_jsonb(s) ORDER BY sequence) FROM orchestrator.run_steps s WHERE s.agent_run_id=r.id),
+                'run',to_jsonb(r)-'system_instruction_mode', 'steps',(SELECT jsonb_agg(to_jsonb(s) ORDER BY sequence) FROM orchestrator.run_steps s WHERE s.agent_run_id=r.id),
                 'execution',to_jsonb(e)-ARRAY['callback_contract','callback_correlation_id','callback_key_reference','callback_key_version'],
                 'admission',(SELECT to_jsonb(a) FROM integrations.n8n_dispatch_admissions a WHERE runtime_connection_id=@connection),
                 'grant',(SELECT to_jsonb(g) FROM integrations.n8n_execution_grants g WHERE runtime_connection_id=@connection))::text

@@ -265,8 +265,19 @@ public sealed class OrchestratorMigrationTests : IAsyncLifetime
         run.Begin(messageId, now.AddSeconds(1));
         run.ReportStep(messageId, 1, "AI execution", RunStepStatus.Running, null,
             now.AddSeconds(2));
-        db.AgentRuns.Add(run);
-        await db.SaveChangesAsync();
+        // Seed only historical columns: the current EF model includes system_instruction_mode,
+        // which must remain absent until the real upgrade below.
+        Assert.Equal(0, await ScalarAsync<int>("""
+            SELECT count(*)::int FROM information_schema.columns
+            WHERE table_schema='orchestrator' AND table_name='agent_runs'
+              AND column_name='system_instruction_mode'
+            """));
+        var step = run.Steps.Single();
+        await HistoricalOrchestratorRunSeed.InsertAsync(db, run);
+        var historicalRun = await ScalarAsync<string>(
+            $"SELECT to_jsonb(r)::text FROM orchestrator.agent_runs r WHERE id='{run.Id}'");
+        var historicalStep = await ScalarAsync<string>(
+            $"SELECT to_jsonb(s)::text FROM orchestrator.run_steps s WHERE id='{step.Id}'");
         var execution = ExternalExecution.Create(Guid.NewGuid(), run.Id, run.OwnerUserId,
             run.Steps.Single().Id, 1, "Hermes", runtimeConnectionId, "operation",
             "retention-test", "retention-key", now.AddMinutes(5), now.AddSeconds(3));
@@ -286,6 +297,10 @@ public sealed class OrchestratorMigrationTests : IAsyncLifetime
 
         await db.Database.MigrateAsync();
 
+        Assert.Equal(historicalRun, await ScalarAsync<string>(
+            $"SELECT (to_jsonb(r) - 'system_instruction_mode')::text FROM orchestrator.agent_runs r WHERE id='{run.Id}'"));
+        Assert.Equal(historicalStep, await ScalarAsync<string>(
+            $"SELECT to_jsonb(s)::text FROM orchestrator.run_steps s WHERE id='{step.Id}'"));
         var legacy = await db.ExternalExecutions.AsNoTracking().SingleAsync(x => x.Id == execution.Id);
         Assert.Null(legacy.CallbackContract);
         Assert.Null(legacy.CallbackCorrelationId);

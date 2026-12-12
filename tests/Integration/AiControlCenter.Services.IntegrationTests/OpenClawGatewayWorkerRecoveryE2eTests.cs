@@ -36,6 +36,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Testcontainers.RabbitMq;
@@ -354,9 +355,13 @@ public sealed class OpenClawGatewayWorkerRecoveryE2eTests(ITestOutputHelper outp
     private async Task AssertProductionGateClosed()
     {
         var dto = Assert.Single((await client.GetFromJsonAsync<AgentRuntimeConnectionDto[]>("/api/integrations/v1/agent-runtimes", Json))!);
-        Assert.Equal(AgentRuntimeConnectionStatus.Unsupported, dto.Status);
+        // Connection health is separate from execution approval. Creation cannot check a
+        // Gateway before paired credentials exist, so health is Degraded/NotChecked.
+        Assert.Equal(AgentRuntimeConnectionStatus.Degraded, dto.Status);
+        Assert.Equal("NotChecked", Assert.IsType<OpenClawGatewayAvailability>(dto.GatewayAvailability).State);
         Assert.False(dto.Capabilities.VerifiedContract);
         Assert.False(dto.Capabilities.SupportsStart);
+        Assert.False(integrations.Factory.Services.GetRequiredService<IOptions<OpenClawExecutionOptions>>().Value.Enabled);
         using var channel = GrpcChannel.ForAddress(integrations.Grpc);
         var service = new AgentRuntimeExecution.AgentRuntimeExecutionClient(channel);
         var key = new Metadata { { "x-worker-api-key", bridge.WorkerKey } };
@@ -503,7 +508,7 @@ public sealed class OpenClawGatewayWorkerRecoveryE2eTests(ITestOutputHelper outp
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<IntegrationsDbContext>();
             Assert.True(await db.AgentRuntimeConnections.AnyAsync(c => c.Id == state.Connection && c.OwnerUserId == state.Owner
-                && c.RuntimeType == AgentRuntimeKind.OpenClaw && c.Status == AgentRuntimeConnectionStatus.Unsupported));
+                && c.RuntimeType == AgentRuntimeKind.OpenClaw && c.Status == AgentRuntimeConnectionStatus.Degraded));
             if (request is ValidateAgentRuntimeConnectionRequest)
                 return (TResponse)(object)new ValidateAgentRuntimeConnectionReply { Available = true, Code = "ScopedInternalTestOnly" };
             var startRequest = (StartAgentRuntimeRequest)(object)request;

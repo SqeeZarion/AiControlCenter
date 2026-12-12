@@ -28,6 +28,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -59,6 +60,8 @@ public sealed class OpenClawWorkerRecoveryTests : IAsyncLifetime
         await postgres.StartAsync();
         keysDirectory = Path.Combine(Path.GetTempPath(), "aicc-oc-recovery-" + Guid.NewGuid().ToString("N"));
         var builder = WebApplication.CreateSlimBuilder();
+        builder.Configuration.Sources.Clear(); // This isolated host must not inherit application Kestrel ports.
+        builder.Configuration.AddInMemoryCollection();
         builder.Logging.ClearProviders();
         builder.Configuration[WebHostDefaults.ServerUrlsKey] = string.Empty;
         builder.Configuration["ConnectionStrings:IntegrationsDatabase"] = postgres.GetConnectionString();

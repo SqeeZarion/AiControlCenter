@@ -96,6 +96,9 @@ public sealed partial class N8nGatewayWorkerE2eTests : IAsyncLifetime, IAsyncDis
             {
                 foreach (var binding in parameters.HostConfig!.PortBindings!["5678/tcp"])
                     binding.HostIP = "127.0.0.1";
+                // Route to this daemon's host, not a Desktop DNS entry for another host.
+                if (OperatingSystem.IsLinux())
+                    parameters.HostConfig.ExtraHosts = ["host.docker.internal:host-gateway"];
             })
             .WithEnvironment("N8N_ENCRYPTION_KEY", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)))
             .WithEnvironment("N8N_DIAGNOSTICS_ENABLED", "false")

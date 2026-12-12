@@ -34,6 +34,7 @@ public sealed partial class N8nGatewayWorkerE2eTests
     private async Task StartCallbackRelayAsync()
     {
         var builder = WebApplication.CreateSlimBuilder();
+        builder.Configuration.Sources.Clear(); // Do not bind the application-image HTTP/gRPC endpoints in the relay.
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel(options => options.ListenAnyIP(callbackRelayPort));
         callbackRelay = builder.Build();
